@@ -20,6 +20,13 @@ import { registerExtractFromPdfTool } from './extract-from-pdf.js';
 import { registerCitationGraphTool } from './citation-graph.js';
 import { registerAuthorProfileTool } from './author-profile.js';
 import { registerExportBibliographyTool } from './export-bibliography.js';
+import { registerZoteroSearchTool } from './zotero-search.js';
+import { registerZoteroSaveTool } from './zotero-save.js';
+import {
+  registerVaultSearchTool,
+  registerVaultReadTool,
+  registerVaultWriteNoteTool,
+} from './vault.js';
 
 export function registerTools(server: McpServer): void {
   // Retrieval & literature
@@ -30,6 +37,13 @@ export function registerTools(server: McpServer): void {
   registerCitationGraphTool(server);
   registerAuthorProfileTool(server);
   registerExportBibliographyTool(server);
+
+  // Local integrations (Zotero library, Obsidian vault)
+  registerZoteroSearchTool(server);
+  registerZoteroSaveTool(server);
+  registerVaultSearchTool(server);
+  registerVaultReadTool(server);
+  registerVaultWriteNoteTool(server);
 
   // Research craft — in lifecycle order
   registerScopeQuestionTool(server);
