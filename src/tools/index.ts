@@ -4,6 +4,7 @@
 
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { registerFetchUrlTool } from './fetch-url.js';
+import { registerWebSearchTool } from './web-search.js';
 import { registerScopeQuestionTool } from './scope-question.js';
 import { registerDesignStudyTool } from './design-study.js';
 import { registerAppraiseEvidenceTool } from './appraise-evidence.js';
@@ -32,6 +33,7 @@ import {
 export function registerTools(server: McpServer): void {
   // Retrieval & literature
   registerFetchUrlTool(server);
+  registerWebSearchTool(server);
   registerSearchLiteratureTool(server);
   registerFetchPaperTool(server);
   registerExtractFromPdfTool(server);
