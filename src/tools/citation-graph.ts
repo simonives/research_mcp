@@ -27,6 +27,37 @@ function line(w: Work, i: number): string {
   return `${i}. **${w.title}** — ${authors}${w.year ? ` (${w.year})` : ''} · cited by ${w.citedByCount}${w.doi ? ` · DOI: ${w.doi}` : ''} · ${w.id}`;
 }
 
+const refShape = {
+  id: z.string(),
+  title: z.string(),
+  authors: z.array(z.string()),
+  citedByCount: z.number(),
+  year: z.number().optional(),
+  doi: z.string().optional(),
+};
+
+const outputSchema = {
+  seed: z.object({ id: z.string(), title: z.string(), citedByCount: z.number(), doi: z.string().optional() }).optional(),
+  citedBy: z.array(z.object(refShape)),
+  references: z.array(z.object(refShape)),
+};
+
+interface RefOut {
+  id: string;
+  title: string;
+  authors: string[];
+  citedByCount: number;
+  year?: number;
+  doi?: string;
+}
+
+function toRefOut(w: Work): RefOut {
+  const o: RefOut = { id: w.id, title: w.title, authors: w.authors, citedByCount: w.citedByCount };
+  if (w.year !== undefined) o.year = w.year;
+  if (w.doi !== undefined) o.doi = w.doi;
+  return o;
+}
+
 export function registerCitationGraphTool(server: McpServer): void {
   server.registerTool(
     'citation-graph',
@@ -35,6 +66,7 @@ export function registerCitationGraphTool(server: McpServer): void {
       description:
         'Map the citation neighbourhood of a seed paper using OpenAlex: its backward citations (the works it references) and/or its forward citations (the works that cite it), each ranked by citation count. Use to snowball a literature search, trace a finding to its origins, or surface the most influential follow-on work. Resolve the seed by DOI, OpenAlex ID, URL, or title.',
       inputSchema,
+      outputSchema,
       annotations: {
         title: 'Citation Graph',
         readOnlyHint: true,
@@ -49,8 +81,12 @@ export function registerCitationGraphTool(server: McpServer): void {
           `Seed: ${seed.id}${seed.doi ? ` · DOI: ${seed.doi}` : ''} · cited by ${seed.citedByCount}`,
         ];
 
+        let citedByOut: RefOut[] = [];
+        let referencesOut: RefOut[] = [];
+
         if (args.direction === 'both' || args.direction === 'cited-by') {
           const citing = await getCitingWorks(seed.id, args.limit);
+          citedByOut = citing.works.map(toRefOut);
           sections.push(
             '',
             `## Cited by (forward) — ${citing.total.toLocaleString()} total, top ${citing.works.length}`,
@@ -60,6 +96,7 @@ export function registerCitationGraphTool(server: McpServer): void {
 
         if (args.direction === 'both' || args.direction === 'references') {
           const refs = await getReferencedWorks(seed.id, args.limit);
+          referencesOut = refs.map(toRefOut);
           sections.push(
             '',
             `## References (backward) — top ${refs.length}`,
@@ -67,10 +104,21 @@ export function registerCitationGraphTool(server: McpServer): void {
           );
         }
 
-        return { content: [{ type: 'text', text: sections.join('\n') }] };
+        const seedOut = seed.doi !== undefined
+          ? { id: seed.id, title: seed.title, citedByCount: seed.citedByCount, doi: seed.doi }
+          : { id: seed.id, title: seed.title, citedByCount: seed.citedByCount };
+
+        return {
+          content: [{ type: 'text', text: sections.join('\n') }],
+          structuredContent: { seed: seedOut, citedBy: citedByOut, references: referencesOut },
+        };
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        return { isError: true, content: [{ type: 'text', text: `Citation graph failed: ${message}` }] };
+        return {
+          isError: true,
+          content: [{ type: 'text', text: `Citation graph failed: ${message}` }],
+          structuredContent: { citedBy: [], references: [] },
+        };
       }
     },
   );

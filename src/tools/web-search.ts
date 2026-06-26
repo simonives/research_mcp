@@ -21,6 +21,13 @@ const inputSchema = {
     .describe('Limit results by recency. Useful for fast-moving topics.'),
 };
 
+const outputSchema = {
+  query: z.string(),
+  backend: z.string(),
+  count: z.number(),
+  results: z.array(z.object({ title: z.string(), url: z.string(), snippet: z.string() })),
+};
+
 export function registerWebSearchTool(server: McpServer): void {
   server.registerTool(
     'web-search',
@@ -29,6 +36,7 @@ export function registerWebSearchTool(server: McpServer): void {
       description:
         'Search the open web for sources scholarly indexes miss: grey literature, official/regulatory documents, press releases, analyst commentary, and news. Essential for novel or fast-moving topics (e.g. an emerging AI legal matter) where peer-reviewed literature is thin. Keyless (DuckDuckGo) and retrieved server-side. Returns title, URL, and snippet per result — then retrieve with fetch-url and weigh with appraise-source (mind the source-quality cadence). For peer-reviewed work, prefer search-literature.',
       inputSchema,
+      outputSchema,
       annotations: {
         title: 'Web Search',
         readOnlyHint: true,
@@ -50,6 +58,7 @@ export function registerWebSearchTool(server: McpServer): void {
               : 'Try broader terms or drop the site filter.';
           return {
             content: [{ type: 'text', text: `No web results for "${args.query}" (backend: ${activeBackend()}).\n\n${hint}` }],
+            structuredContent: { query: args.query, backend: activeBackend(), count: 0, results: [] },
           };
         }
 
@@ -64,10 +73,17 @@ export function registerWebSearchTool(server: McpServer): void {
           body,
         ].join('\n');
 
-        return { content: [{ type: 'text', text }] };
+        return {
+          content: [{ type: 'text', text }],
+          structuredContent: { query: args.query, backend: activeBackend(), count: results.length, results },
+        };
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        return { isError: true, content: [{ type: 'text', text: `Web search failed: ${message}` }] };
+        return {
+          isError: true,
+          content: [{ type: 'text', text: `Web search failed: ${message}` }],
+          structuredContent: { query: args.query, backend: activeBackend(), count: 0, results: [] },
+        };
       }
     },
   );

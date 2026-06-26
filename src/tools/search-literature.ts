@@ -37,6 +37,58 @@ const inputSchema = {
   page: z.number().int().min(1).default(1).describe('Result page (OpenAlex pagination).'),
 };
 
+const workOutputShape = {
+  id: z.string(),
+  title: z.string(),
+  authors: z.array(z.string()),
+  provider: z.string(),
+  citedByCount: z.number(),
+  isOpenAccess: z.boolean(),
+  year: z.number().optional(),
+  doi: z.string().optional(),
+  venue: z.string().optional(),
+  type: z.string().optional(),
+  oaUrl: z.string().optional(),
+};
+
+const outputSchema = {
+  query: z.string(),
+  sources: z.array(z.string()),
+  count: z.number(),
+  results: z.array(z.object(workOutputShape)),
+};
+
+interface WorkOut {
+  id: string;
+  title: string;
+  authors: string[];
+  provider: string;
+  citedByCount: number;
+  isOpenAccess: boolean;
+  year?: number;
+  doi?: string;
+  venue?: string;
+  type?: string;
+  oaUrl?: string;
+}
+
+function toWorkOut(w: Work): WorkOut {
+  const o: WorkOut = {
+    id: w.id,
+    title: w.title,
+    authors: w.authors,
+    provider: w.provider ?? 'unknown',
+    citedByCount: w.citedByCount,
+    isOpenAccess: w.isOpenAccess,
+  };
+  if (w.year !== undefined) o.year = w.year;
+  if (w.doi !== undefined) o.doi = w.doi;
+  if (w.venue !== undefined) o.venue = w.venue;
+  if (w.type !== undefined) o.type = w.type;
+  if (w.oaUrl !== undefined) o.oaUrl = w.oaUrl;
+  return o;
+}
+
 /** Merge results from multiple providers, de-duplicating by DOI then title. */
 function mergeWorks(batches: Work[][]): Work[] {
   const seen = new Map<string, Work>();
@@ -76,6 +128,7 @@ export function registerSearchLiteratureTool(server: McpServer): void {
       description:
         'Search the scholarly literature across one or more free, keyless indexes: OpenAlex (default, ~250M works with citations), Crossref (grey literature, very current), arXiv (CS/AI/physics/quant preprints), and OSF (SocArXiv/PsyArXiv preprints). Results are merged and de-duplicated by DOI/title and ranked so cited, peer-reviewed work sits above zero-citation preprints (matching the source-quality cadence). Each result is tagged with its source and shows title, authors, year, venue, citations, OA status, DOI, and ID. Use the `sources` array to widen reach; pass results to appraise-evidence, fetch-paper, or export-bibliography. For open-web/grey sources beyond academia, use web-search.',
       inputSchema,
+      outputSchema,
       annotations: {
         title: 'Search Literature',
         readOnlyHint: true,
@@ -122,6 +175,7 @@ export function registerSearchLiteratureTool(server: McpServer): void {
                 text: `No results for "${args.query}" across [${sources.join(', ')}].${notes.length ? '\n' + notes.join('\n') : ''}`,
               },
             ],
+            structuredContent: { query: args.query, sources, count: 0, results: [] },
           };
         }
 
@@ -133,12 +187,16 @@ export function registerSearchLiteratureTool(server: McpServer): void {
         ].join('\n');
         const body = merged.map((w, i) => formatWork(w, i + 1)).join('\n\n');
 
-        return { content: [{ type: 'text', text: header + body }] };
+        return {
+          content: [{ type: 'text', text: header + body }],
+          structuredContent: { query: args.query, sources, count: merged.length, results: merged.map(toWorkOut) },
+        };
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         return {
           isError: true,
           content: [{ type: 'text', text: `Literature search failed: ${message}` }],
+          structuredContent: { query: args.query, sources: [], count: 0, results: [] },
         };
       }
     },
