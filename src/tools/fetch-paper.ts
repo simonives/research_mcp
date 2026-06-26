@@ -66,12 +66,25 @@ export function registerFetchPaperTool(server: McpServer): void {
 
         const sections = [metadataBlock(work)];
 
-        // Fall back to Unpaywall when OpenAlex has no OA URL (needs RESEARCH_MCP_CONTACT).
+        // Resolve the best full-text URL, preferring a direct PDF over a
+        // landing page (which is often a JS-heavy SPA that extracts poorly).
         let oaUrl = work.oaUrl;
-        if (!oaUrl && work.doi && unpaywallConfigured()) {
+        const isPdfUrl = (u: string | undefined): boolean => Boolean(u && /\.pdf($|\?)|\/pdf(\/|$)/i.test(u));
+        if (work.doi && unpaywallConfigured() && (!oaUrl || !isPdfUrl(oaUrl))) {
           try {
             const oa = await findOA(work.doi);
-            if (oa?.best) {
+            const pdfLoc = oa?.locations.find((l) => l.isPdf) ?? (oa?.best?.isPdf ? oa.best : undefined);
+            // Repository pages (PMC especially) extract far better than publisher SPAs.
+            const repoLoc =
+              oa?.locations.find((l) => /ncbi\.nlm\.nih\.gov\/pmc/i.test(l.url)) ??
+              oa?.locations.find((l) => l.hostType === 'repository');
+            if (pdfLoc) {
+              oaUrl = pdfLoc.url;
+              sections.push(`\n*Direct PDF located via Unpaywall (${pdfLoc.hostType ?? 'repository'}).*`);
+            } else if (repoLoc && (!oaUrl || !isPdfUrl(oaUrl))) {
+              oaUrl = repoLoc.url;
+              sections.push('\n*Open-access copy located via Unpaywall (repository).*');
+            } else if (!oaUrl && oa?.best) {
               oaUrl = oa.best.url;
               sections.push(`\n*Open-access copy located via Unpaywall (${oa.best.hostType ?? 'repository'}).*`);
             }
@@ -96,8 +109,15 @@ export function registerFetchPaperTool(server: McpServer): void {
                 sections.push(`\n---\n\n## Full text (PDF, ${pdf.pagesExtracted}/${pdf.pages} pages, via ${fetched.method})\n\n${text}`);
               } else {
                 let text = fetched.content;
-                if (text.length > CONTENT_CHAR_LIMIT) text = text.slice(0, CONTENT_CHAR_LIMIT) + '\n…[truncated]';
-                sections.push(`\n---\n\n## Full text (${fetched.kind}, via ${fetched.method})\n\n${text}`);
+                const blocked = /cf_chl|just a moment|enable javascript and cookies|checking your browser/i.test(text);
+                if (blocked || text.trim().length < 400) {
+                  sections.push(
+                    `\n---\n\n*Full text could not be extracted server-side (the source is bot-walled or rendered client-side). Open the OA link above, supply a \`cookie_file\` to fetch-url for entitled access, or install Playwright to enable the headless-browser tier.*`,
+                  );
+                } else {
+                  if (text.length > CONTENT_CHAR_LIMIT) text = text.slice(0, CONTENT_CHAR_LIMIT) + '\n…[truncated]';
+                  sections.push(`\n---\n\n## Full text (${fetched.kind}, via ${fetched.method})\n\n${text}`);
+                }
               }
             } catch (e) {
               sections.push(`\n---\n\n*Could not retrieve full text: ${(e as Error).message}. The metadata and OA link above still apply.*`);
