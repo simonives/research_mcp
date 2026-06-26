@@ -7,6 +7,7 @@ import { registerFetchUrlTool } from './fetch-url.js';
 import { registerScopeQuestionTool } from './scope-question.js';
 import { registerDesignStudyTool } from './design-study.js';
 import { registerAppraiseEvidenceTool } from './appraise-evidence.js';
+import { registerAppraiseSourceTool } from './appraise-source.js';
 import { registerCheckReportingTool } from './check-reporting.js';
 import { registerPeerReviewTool } from './peer-review.js';
 import { registerTranslateToPracticeTool } from './translate-to-practice.js';
@@ -51,6 +52,7 @@ export function registerTools(server: McpServer): void {
   registerDevelopInstrumentTool(server);
   registerPlanAnalysisTool(server);
   registerAppraiseEvidenceTool(server);
+  registerAppraiseSourceTool(server);
   registerSynthesiseEvidenceTool(server);
   registerCheckReportingTool(server);
   registerPeerReviewTool(server);

@@ -16,6 +16,7 @@ import * as measurement from '../lib/data/measurement.js';
 import * as analysis from '../lib/data/analysis.js';
 import * as synthesis from '../lib/data/synthesis.js';
 import * as ethics from '../lib/data/ethics.js';
+import * as sourceHierarchy from '../lib/data/source-hierarchy.js';
 import * as practiceTranslation from '../lib/data/practice-translation.js';
 
 interface CanonResource {
@@ -67,6 +68,12 @@ const CANON: CanonResource[] = [
     slug: 'ethics',
     description: 'Research-ethics & integrity canon (governing): Belmont, Helsinki, Singapore integrity, open science (TOP/FAIR), data governance, and responsible AI in research.',
     module: ethics,
+  },
+  {
+    name: 'source-hierarchy',
+    slug: 'source-hierarchy',
+    description: 'Source-quality cadence: the 7-tier provenance hierarchy (syntheses → general web), CRAAP and SIFT credibility checks, weighting, and the principles for descending tiers legitimately on novel/thin-evidence topics.',
+    module: sourceHierarchy,
   },
   {
     name: 'practice-translation',
