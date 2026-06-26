@@ -4,7 +4,7 @@
 
 `research_mcp` encodes the **craft of research** as a set of reasoning tools, a curated knowledge base, and end-to-end workflows. It is grounded in a defensible canon of methodological authority (see [`SOURCE_AUTHORITY.md`](./SOURCE_AUTHORITY.md)) so that its guidance is principled and consistent, not improvised.
 
-It runs **locally over stdio**, which means it can compose with the standard tools already on your machine (`wget`, `curl`, `pandoc`, `pdftotext`, `git`) and, in Phase 2, with free scholarly APIs (OpenAlex, Semantic Scholar, arXiv, Crossref, Unpaywall).
+It runs **locally over stdio**, so it composes with tools already on your machine — `curl`/`wget` for retrieval and your installed Chrome (via Playwright) for JavaScript-heavy pages — and with free, keyless scholarly APIs (OpenAlex, Crossref, arXiv, OSF) plus Unpaywall for open-access full text. HTML and PDF are converted to text **in-process** (no `pandoc`/`pdftotext` required).
 
 ---
 
@@ -31,10 +31,10 @@ research_mcp (stdio MCP server, TypeScript)
 ├── tools/        reasoning skills (scope, design, appraise, synthesise, review, translate…)
 ├── resources/    the knowledge base (methodology canon, reporting standards, ethics)
 ├── prompts/      end-to-end workflows (systematic review, study-design sprint, evidence brief…)
-└── lib/          shared data + guarded access to local tools (wget/curl/pandoc/pdftotext)
+└── lib/          codified canon, scholarly connectors, the retrieval ladder, and in-process extraction
 ```
 
-- **Transport:** stdio (local-first). The server can shell out to allow-listed local binaries for fetching and document conversion.
+- **Transport:** stdio (local-first). Retrieval uses an allow-listed `curl` → `wget` → headless-Chrome ladder; HTML/PDF are converted to text in-process (jsdom + Readability + Turndown; pdfjs).
 - **Phase 1 (offline core):** pure knowledge-grounded reasoning. Zero external APIs, no keys, no network. Fully portable.
 - **Phase 2 (connectors):** live literature search and retrieval via free scholarly APIs; citation graphs; BibTeX/CSL/RIS export; local PDF extraction.
 - **Phase 3 (HR lens + polish):** people-analytics presets, practitioner translation, structured-output schemas, evals.
@@ -66,11 +66,13 @@ npm test          # offline regression suite (CI-safe)
 npm run test:online   # + live connector checks (network)
 ```
 
-### Source-quality cadence
+## Source-quality cadence
 
 Discovery spans peer-reviewed literature *and* the open web, governed by a 7-tier [source-quality cadence](src/lib/data/source-hierarchy.ts): syntheses → peer-reviewed → preprints → official/primary documents → expert secondary → interested primary → general web. Results are ranked so cited, peer-reviewed work outranks zero-citation preprints, but the cadence descends legitimately for novel or fast-moving topics (e.g. an emerging AI legal matter) where primary documents and expert analysis outweigh thin academic evidence. `appraise-source` weighs any non-study source by provenance and interest.
 
-### Optional configuration (environment variables)
+## Configuration
+
+Configuration is supplied via environment variables, or a **gitignored `.env`** in the project root — copy [`.env.example`](./.env.example) and fill it in. The server loads `.env` on startup (resolved relative to the project, so it works from any directory); anything already set in the environment or MCP-client config takes precedence. All variables are optional — the offline core needs none.
 
 | Variable | Enables |
 |----------|---------|
@@ -97,13 +99,13 @@ npm run build
 npm start          # runs the server over stdio
 ```
 
-Register with Claude Code:
+Register with Claude Code (run from the repo root, or use an absolute path):
 
 ```bash
-claude mcp add research -- node /Users/simon/git/research_mcp/dist/index.js
+claude mcp add research -s user -- node "$(pwd)/dist/index.js"
 ```
 
-Or add to a Claude Desktop / Gemini MCP config block pointing at `dist/index.js`.
+Or add to a Claude Desktop / Gemini MCP config block pointing at `dist/index.js`. Reconnect/restart the client after registering or rebuilding so it picks up the latest tools.
 
 ## Knowledge integrity
 

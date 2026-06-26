@@ -101,9 +101,22 @@ const OFFLINE = [
 // Online cases: [tool, args, fn(result)->bool]
 const ONLINE_CASES = [
   ['fetch-url', { url: 'https://example.com' }, (r) => /Example Domain/.test(r.text)],
+  ['web-search', { query: 'NIST AI risk management framework', limit: 2 }, (r) => (r.structured?.count ?? 0) >= 1],
   ['search-literature', { query: 'psychological safety teams', sources: ['openalex'], limit: 2 }, (r) => (r.structured?.count ?? 0) >= 1],
   ['author-profile', { name: 'Amy Edmondson', works_limit: 1 }, (r) => r.structured?.found === true],
+  ['citation-graph', { identifier: '10.2307/2666999', direction: 'cited-by', limit: 2 }, (r) => (r.structured?.citedBy?.length ?? 0) >= 1],
+  ['fetch-paper', { identifier: '10.7717/peerj.4375', include_full_text: false }, (r) => /Open access|DOI:/.test(r.text)],
+  ['extract-from-pdf', { source: 'https://arxiv.org/pdf/1706.03762', max_pages: 1 }, (r) => /Attention/i.test(r.text)],
+  ['export-bibliography', { identifiers: ['10.7717/peerj.4375'], format: 'bibtex' }, (r) => /@\w+\{/.test(r.text)],
 ];
+
+// Prompt args by name (all prompts must return messages).
+const PROMPT_ARGS = {
+  'study-design-sprint': { idea: 'do four-day weeks reduce burnout' },
+  'systematic-review': { question: 'does remote work affect productivity' },
+  'evidence-brief': { question: 'should we pilot a four-day week', audience: 'hrlt' },
+  'peer-review-pass': { manuscript: 'We ran an RCT of a 4-day week on burnout in 200 staff.' },
+};
 
 async function main() {
   const client = rpcClient();
@@ -122,6 +135,27 @@ async function main() {
   check('resources/list = 11', resources.length === 11, `(got ${resources.length})`);
   const prompts = (await client.send('prompts/list')).result.prompts;
   check('prompts/list = 4', prompts.length === 4, `(got ${prompts.length})`);
+
+  console.log('\nResources (read + parse JSON):');
+  for (const res of resources) {
+    const read = (await client.send('resources/read', { uri: res.uri })).result;
+    const body = read?.contents?.[0]?.text ?? '';
+    let ok = false;
+    try {
+      ok = body.length > 0 && typeof JSON.parse(body) === 'object';
+    } catch {
+      ok = false;
+    }
+    check(res.uri, ok, '(unreadable or invalid JSON)');
+  }
+
+  console.log('\nWorkflow prompts (get + messages):');
+  for (const p of prompts) {
+    const args = PROMPT_ARGS[p.name] ?? {};
+    const got = (await client.send('prompts/get', { name: p.name, arguments: args })).result;
+    const text = got?.messages?.[0]?.content?.text ?? '';
+    check(p.name, got?.messages?.length >= 1 && text.length > 50, '(no messages)');
+  }
 
   console.log('\nOffline tools:');
   for (const [name, args, re] of OFFLINE) {

@@ -10,6 +10,8 @@
  * get an actionable message rather than a crash.
  */
 
+import { randomUUID } from 'node:crypto';
+
 const BASE = process.env['RESEARCH_MCP_ZOTERO_URL'] ?? 'http://localhost:23119/api';
 const LIBRARY = process.env['RESEARCH_MCP_ZOTERO_LIBRARY'] ?? 'users/0';
 
@@ -69,17 +71,30 @@ export async function searchItems(query: string, limit = 15): Promise<ZoteroItem
   return (await res.json()) as ZoteroItem[];
 }
 
-/** Add a journal-article item; returns the new item key. */
-export async function addItem(data: ZoteroItemData): Promise<string> {
-  const res = await zoteroFetch('items', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify([data]),
-  });
-  if (!res.ok) throw new Error(`Zotero write failed (HTTP ${res.status}). Local API writes require Zotero 7+.`);
-  const body = (await res.json()) as { successful?: Record<string, { key?: string }>; failed?: Record<string, { message?: string }> };
-  const firstSuccess = body.successful ? Object.values(body.successful)[0] : undefined;
-  if (firstSuccess?.key) return firstSuccess.key;
-  const firstFail = body.failed ? Object.values(body.failed)[0] : undefined;
-  throw new Error(`Zotero rejected the item: ${firstFail?.message ?? 'unknown error'}`);
+/**
+ * Save an item to the Zotero library via the connector API. The read-only
+ * local API (/api) does not support writes, so we use /connector/saveItems —
+ * the same endpoint the browser connector uses. The item is saved to the
+ * currently selected library/collection in the Zotero app.
+ */
+export async function addItem(data: ZoteroItemData): Promise<void> {
+  const origin = new URL(BASE).origin;
+  let res: Response;
+  try {
+    res = await fetch(`${origin}/connector/saveItems`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Zotero-Connector-API-Version': '3.0',
+        'User-Agent': 'research-mcp/0.1',
+      },
+      body: JSON.stringify({ sessionID: randomUUID(), items: [data] }),
+    });
+  } catch (error) {
+    throw new ZoteroUnavailableError((error as Error).message);
+  }
+  // The connector returns 201 Created on success.
+  if (res.status !== 201 && !res.ok) {
+    throw new Error(`Zotero save failed (HTTP ${res.status}). Ensure a library or collection is selected in the Zotero app.`);
+  }
 }

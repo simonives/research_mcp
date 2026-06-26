@@ -58,9 +58,9 @@ export function registerZoteroSaveTool(server: McpServer): void {
         if (!work) {
           return { content: [{ type: 'text', text: `No paper found for "${args.identifier}".` }] };
         }
-        const key = await addItem(toZoteroItem(work));
+        await addItem(toZoteroItem(work));
         return {
-          content: [{ type: 'text', text: `Saved to Zotero: **${work.title}**${work.year ? ` (${work.year})` : ''} · key: ${key}` }],
+          content: [{ type: 'text', text: `Saved to your Zotero library: **${work.title}**${work.year ? ` (${work.year})` : ''}${work.doi ? ` · DOI: ${work.doi}` : ''} (in the currently selected collection).` }],
         };
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
