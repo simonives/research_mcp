@@ -25,7 +25,7 @@ const WORK_FIELDS = [
   'abstract_inverted_index',
 ].join(',');
 
-/** A concise, flattened view of an OpenAlex work. */
+/** A concise, flattened scholarly work — the common shape across providers. */
 export interface Work {
   id: string;
   openAlexId: string;
@@ -38,6 +38,8 @@ export interface Work {
   citedByCount: number;
   isOpenAccess: boolean;
   oaUrl?: string;
+  /** Which provider returned this work (openalex, crossref, arxiv, osf). */
+  provider?: string;
 }
 
 export interface SearchOptions {
@@ -87,6 +89,7 @@ export function mapWork(raw: RawWork): Work {
     authors,
     citedByCount: raw.cited_by_count ?? 0,
     isOpenAccess: raw.open_access?.is_oa ?? false,
+    provider: 'openalex',
   };
   if (raw.type !== undefined) work.type = raw.type;
   if (raw.publication_year !== undefined) work.year = raw.publication_year;
