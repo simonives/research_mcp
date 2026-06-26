@@ -18,6 +18,7 @@ import * as synthesis from '../lib/data/synthesis.js';
 import * as ethics from '../lib/data/ethics.js';
 import * as sourceHierarchy from '../lib/data/source-hierarchy.js';
 import * as practiceTranslation from '../lib/data/practice-translation.js';
+import * as hrLens from '../lib/data/hr-lens.js';
 
 interface CanonResource {
   name: string;
@@ -80,6 +81,12 @@ const CANON: CanonResource[] = [
     slug: 'practice-translation',
     description: 'Practice-translation canon (HR lens): evidence-based-management sources, confidence bands, and decision-maker audience presets.',
     module: practiceTranslation,
+  },
+  {
+    name: 'hr-lens',
+    slug: 'hr-lens',
+    description: 'HR / people-analytics canon: research presets (engagement, attrition, selection, DEI, wellbeing, performance) with validated instruments, validated-style survey blocks, and people-data governance flags.',
+    module: hrLens,
   },
 ];
 
