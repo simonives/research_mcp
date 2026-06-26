@@ -12,18 +12,22 @@ import { registerPeerReviewTool } from './peer-review.js';
 import { registerTranslateToPracticeTool } from './translate-to-practice.js';
 import { registerDevelopInstrumentTool } from './develop-instrument.js';
 import { registerPlanAnalysisTool } from './plan-analysis.js';
+import { registerSynthesiseEvidenceTool } from './synthesise-evidence.js';
+import { registerAssessEthicsTool } from './assess-ethics.js';
 
 export function registerTools(server: McpServer): void {
   // Retrieval
   registerFetchUrlTool(server);
 
-  // Research craft
+  // Research craft — in lifecycle order
   registerScopeQuestionTool(server);
   registerDesignStudyTool(server);
   registerDevelopInstrumentTool(server);
   registerPlanAnalysisTool(server);
   registerAppraiseEvidenceTool(server);
+  registerSynthesiseEvidenceTool(server);
   registerCheckReportingTool(server);
   registerPeerReviewTool(server);
+  registerAssessEthicsTool(server);
   registerTranslateToPracticeTool(server);
 }
