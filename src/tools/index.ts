@@ -17,6 +17,8 @@ import { registerAssessEthicsTool } from './assess-ethics.js';
 import { registerSearchLiteratureTool } from './search-literature.js';
 import { registerFetchPaperTool } from './fetch-paper.js';
 import { registerExtractFromPdfTool } from './extract-from-pdf.js';
+import { registerCitationGraphTool } from './citation-graph.js';
+import { registerAuthorProfileTool } from './author-profile.js';
 
 export function registerTools(server: McpServer): void {
   // Retrieval & literature
@@ -24,6 +26,8 @@ export function registerTools(server: McpServer): void {
   registerSearchLiteratureTool(server);
   registerFetchPaperTool(server);
   registerExtractFromPdfTool(server);
+  registerCitationGraphTool(server);
+  registerAuthorProfileTool(server);
 
   // Research craft — in lifecycle order
   registerScopeQuestionTool(server);

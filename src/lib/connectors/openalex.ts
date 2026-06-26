@@ -138,6 +138,101 @@ export async function searchWorks(query: string, options: SearchOptions = {}): P
   };
 }
 
+/** Works that cite the given work (forward citations), most-cited first. */
+export async function getCitingWorks(workShortId: string, perPage = 10): Promise<SearchResult> {
+  const pp = Math.min(Math.max(perPage, 1), 50);
+  const url = new URL(`${BASE}/works`);
+  url.searchParams.set('filter', `cites:${workShortId}`);
+  url.searchParams.set('select', WORK_FIELDS);
+  url.searchParams.set('per-page', String(pp));
+  url.searchParams.set('sort', 'cited_by_count:desc');
+  const data = await getJson<WorksResponse>(url.toString(), { mailtoParam: 'mailto' });
+  return { total: data.meta?.count ?? 0, page: 1, perPage: pp, works: (data.results ?? []).map(mapWork) };
+}
+
+interface ReferencesResponse {
+  referenced_works?: string[];
+}
+
+/** Works the given work cites (backward citations), resolved to metadata. */
+export async function getReferencedWorks(workShortId: string, limit = 10): Promise<Work[]> {
+  const lim = Math.min(Math.max(limit, 1), 25);
+  const raw = await getJson<ReferencesResponse>(
+    `${BASE}/works/${workShortId}?select=referenced_works`,
+    { mailtoParam: 'mailto' },
+  );
+  const ids = (raw.referenced_works ?? []).slice(0, lim).map(shortId);
+  if (!ids.length) return [];
+  const url = new URL(`${BASE}/works`);
+  url.searchParams.set('filter', `openalex_id:${ids.join('|')}`);
+  url.searchParams.set('select', WORK_FIELDS);
+  url.searchParams.set('per-page', String(ids.length));
+  url.searchParams.set('sort', 'cited_by_count:desc');
+  const data = await getJson<WorksResponse>(url.toString(), { mailtoParam: 'mailto' });
+  return (data.results ?? []).map(mapWork);
+}
+
+/** A flattened OpenAlex author. */
+export interface Author {
+  id: string;
+  name: string;
+  orcid?: string;
+  worksCount: number;
+  citedByCount: number;
+  hIndex?: number;
+  affiliation?: string;
+}
+
+interface RawAuthor {
+  id?: string;
+  display_name?: string;
+  orcid?: string | null;
+  works_count?: number;
+  cited_by_count?: number;
+  summary_stats?: { h_index?: number };
+  last_known_institutions?: { display_name?: string }[];
+  affiliations?: { institution?: { display_name?: string } }[];
+}
+interface AuthorsResponse {
+  results?: RawAuthor[];
+}
+
+function mapAuthor(raw: RawAuthor): Author {
+  const author: Author = {
+    id: shortId(raw.id),
+    name: raw.display_name ?? '(unknown)',
+    worksCount: raw.works_count ?? 0,
+    citedByCount: raw.cited_by_count ?? 0,
+  };
+  if (raw.orcid) author.orcid = raw.orcid.replace('https://orcid.org/', '');
+  if (raw.summary_stats?.h_index !== undefined) author.hIndex = raw.summary_stats.h_index;
+  const aff = raw.last_known_institutions?.[0]?.display_name ?? raw.affiliations?.[0]?.institution?.display_name;
+  if (aff) author.affiliation = aff;
+  return author;
+}
+
+/** Find the best-matching author for a name or ORCID. */
+export async function searchAuthor(name: string): Promise<Author | undefined> {
+  const url = new URL(`${BASE}/authors`);
+  url.searchParams.set('search', name);
+  url.searchParams.set('per-page', '1');
+  const data = await getJson<AuthorsResponse>(url.toString(), { mailtoParam: 'mailto' });
+  const first = data.results?.[0];
+  return first ? mapAuthor(first) : undefined;
+}
+
+/** An author's works, most-cited first. */
+export async function getAuthorWorks(authorShortId: string, perPage = 10): Promise<SearchResult> {
+  const pp = Math.min(Math.max(perPage, 1), 50);
+  const url = new URL(`${BASE}/works`);
+  url.searchParams.set('filter', `author.id:${authorShortId}`);
+  url.searchParams.set('select', WORK_FIELDS);
+  url.searchParams.set('per-page', String(pp));
+  url.searchParams.set('sort', 'cited_by_count:desc');
+  const data = await getJson<WorksResponse>(url.toString(), { mailtoParam: 'mailto' });
+  return { total: data.meta?.count ?? 0, page: 1, perPage: pp, works: (data.results ?? []).map(mapWork) };
+}
+
 /** Fetch a single work by OpenAlex ID, DOI, or full URL. */
 export async function getWork(id: string): Promise<Work> {
   const ident = id.startsWith('http') ? id : id.includes('/') ? `https://doi.org/${id}` : id;
