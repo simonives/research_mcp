@@ -1,2 +1,72 @@
 # research_mcp
-A research agency MCP server
+
+> A research-institute-in-a-server. An MCP server that mirrors the skills and workflows of an industry-leading research institute — academic rigour and private-sector pragmatism — exposed to any MCP-capable client (Claude Desktop, Claude Code, Gemini, and others).
+
+`research_mcp` encodes the **craft of research** as a set of reasoning tools, a curated knowledge base, and end-to-end workflows. It is grounded in a defensible canon of methodological authority (see [`SOURCE_AUTHORITY.md`](./SOURCE_AUTHORITY.md)) so that its guidance is principled and consistent, not improvised.
+
+It runs **locally over stdio**, which means it can compose with the standard tools already on your machine (`wget`, `curl`, `pandoc`, `pdftotext`, `git`) and, in Phase 2, with free scholarly APIs (OpenAlex, Semantic Scholar, arXiv, Crossref, Unpaywall).
+
+---
+
+## Design philosophy
+
+A great research institute does a handful of things exceptionally well, in sequence:
+
+1. **Scopes** a fuzzy idea into a researchable question.
+2. **Designs** a study fit for that question and its constraints.
+3. **Instruments** the study (surveys, protocols, measures).
+4. **Finds and appraises** the existing evidence.
+5. **Synthesises** that evidence honestly.
+6. **Analyses** new data with the right method and guards against fooling itself.
+7. **Reviews** the work as a sceptical peer would.
+8. **Governs** the work ethically and reproducibly.
+9. **Translates** findings into action for decision-makers.
+
+`research_mcp` provides a tool, a workflow, or both for each stage. The methodology core is **domain-agnostic** — it works for any field — with an optional **HR / people-analytics lens** that adds presets, workforce-survey templates, and a "translate findings into an HRLT or board brief" capability.
+
+## Architecture
+
+```
+research_mcp (stdio MCP server, TypeScript)
+├── tools/        reasoning skills (scope, design, appraise, synthesise, review, translate…)
+├── resources/    the knowledge base (methodology canon, reporting standards, ethics)
+├── prompts/      end-to-end workflows (systematic review, study-design sprint, evidence brief…)
+└── lib/          shared data + guarded access to local tools (wget/curl/pandoc/pdftotext)
+```
+
+- **Transport:** stdio (local-first). The server can shell out to allow-listed local binaries for fetching and document conversion.
+- **Phase 1 (offline core):** pure knowledge-grounded reasoning. Zero external APIs, no keys, no network. Fully portable.
+- **Phase 2 (connectors):** live literature search and retrieval via free scholarly APIs; citation graphs; BibTeX/CSL/RIS export; local PDF extraction.
+- **Phase 3 (HR lens + polish):** people-analytics presets, practitioner translation, structured-output schemas, evals.
+
+See [`PROJECT_PLAN.md`](./PROJECT_PLAN.md) for the full roadmap and the complete tool/resource/prompt catalogue.
+
+## Status
+
+🚧 **Early development.** Project scaffolding and plan are in place; Phase 1 implementation is next.
+
+## Quick start (once Phase 1 lands)
+
+```bash
+git clone https://github.com/simonives/research_mcp.git
+cd research_mcp
+npm install
+npm run build
+npm start          # runs the server over stdio
+```
+
+Register with Claude Code:
+
+```bash
+claude mcp add research -- node /Users/simon/git/research_mcp/dist/index.js
+```
+
+Or add to a Claude Desktop / Gemini MCP config block pointing at `dist/index.js`.
+
+## Knowledge integrity
+
+This server makes claims about research methodology. When sources conflict, it resolves them using an explicit authority hierarchy documented in [`SOURCE_AUTHORITY.md`](./SOURCE_AUTHORITY.md). Contributions that enrich the knowledge base **must** follow that hierarchy.
+
+## License
+
+[MIT](./LICENSE) © 2026 Simon Ives
