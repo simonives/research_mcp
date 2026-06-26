@@ -20,6 +20,7 @@ const WORK_FIELDS = [
   'cited_by_count',
   'authorships',
   'primary_location',
+  'best_oa_location',
   'open_access',
   'abstract_inverted_index',
 ].join(',');
@@ -61,6 +62,7 @@ interface RawWork {
   cited_by_count?: number;
   authorships?: RawAuthorship[];
   primary_location?: { source?: { display_name?: string }; pdf_url?: string | null } | null;
+  best_oa_location?: { pdf_url?: string | null; landing_page_url?: string | null } | null;
   open_access?: { is_oa?: boolean; oa_url?: string | null };
 }
 interface WorksResponse {
@@ -91,7 +93,13 @@ export function mapWork(raw: RawWork): Work {
   if (raw.doi) work.doi = raw.doi.replace('https://doi.org/', '');
   const venue = raw.primary_location?.source?.display_name;
   if (venue) work.venue = venue;
-  const oaUrl = raw.open_access?.oa_url ?? raw.primary_location?.pdf_url ?? undefined;
+  // Prefer a direct PDF (often on a CDN, no bot wall) over the DOI/landing page.
+  const oaUrl =
+    raw.best_oa_location?.pdf_url ??
+    raw.primary_location?.pdf_url ??
+    raw.best_oa_location?.landing_page_url ??
+    raw.open_access?.oa_url ??
+    undefined;
   if (oaUrl) work.oaUrl = oaUrl;
   return work;
 }
