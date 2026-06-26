@@ -9,6 +9,7 @@
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { getWork, searchWorks, type Work } from '../lib/connectors/openalex.js';
+import { findOA, isConfigured as unpaywallConfigured } from '../lib/connectors/unpaywall.js';
 import { fetchUrl, CONTENT_CHAR_LIMIT } from '../lib/fetch.js';
 import { extractPdfText } from '../lib/pdf.js';
 
@@ -65,12 +66,29 @@ export function registerFetchPaperTool(server: McpServer): void {
 
         const sections = [metadataBlock(work)];
 
+        // Fall back to Unpaywall when OpenAlex has no OA URL (needs RESEARCH_MCP_CONTACT).
+        let oaUrl = work.oaUrl;
+        if (!oaUrl && work.doi && unpaywallConfigured()) {
+          try {
+            const oa = await findOA(work.doi);
+            if (oa?.best) {
+              oaUrl = oa.best.url;
+              sections.push(`\n*Open-access copy located via Unpaywall (${oa.best.hostType ?? 'repository'}).*`);
+            }
+          } catch {
+            // Unpaywall is best-effort; ignore failures.
+          }
+        }
+
         if (args.include_full_text) {
-          if (!work.oaUrl) {
-            sections.push('\n---\n\n*Full text not openly available. Use the DOI/links above, or supply a cookie_file to fetch-url for entitled access.*');
+          if (!oaUrl) {
+            const tip = unpaywallConfigured()
+              ? 'Use the DOI/links above, or supply a cookie_file to fetch-url for entitled access.'
+              : 'Set RESEARCH_MCP_CONTACT to enable the Unpaywall OA resolver, use the DOI/links above, or supply a cookie_file to fetch-url for entitled access.';
+            sections.push(`\n---\n\n*Full text not openly available. ${tip}*`);
           } else {
             try {
-              const fetched = await fetchUrl(work.oaUrl);
+              const fetched = await fetchUrl(oaUrl);
               if (fetched.kind === 'pdf' && fetched.savedPath) {
                 const pdf = await extractPdfText(fetched.savedPath);
                 let text = pdf.text;
