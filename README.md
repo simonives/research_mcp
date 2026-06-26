@@ -39,7 +39,7 @@ research_mcp (stdio MCP server, TypeScript)
 - **Phase 2 (connectors):** live literature search and retrieval via free scholarly APIs; citation graphs; BibTeX/CSL/RIS export; local PDF extraction.
 - **Phase 3 (HR lens + polish):** people-analytics presets, practitioner translation, structured-output schemas, evals.
 
-See [`PROJECT_PLAN.md`](./PROJECT_PLAN.md) for the full roadmap and the complete tool/resource/prompt catalogue.
+See the [Status](#status) section below for the complete tool, prompt, and resource catalogue.
 
 ## Status
 

@@ -26,6 +26,6 @@ npm start          # run the built server over stdio
 ```
 
 1. Branch from `main`.
-2. Add or change a tool/resource/prompt **and** an eval for it (see `PROJECT_PLAN.md` §7).
+2. Add or change a tool/resource/prompt **and** a case for it in `scripts/smoke-test.mjs` (run `npm test`).
 3. Run `code-review` (and `security-review` for anything touching `shell.ts` or connectors).
 4. Open a PR describing the research-methodology rationale, not just the code change.
