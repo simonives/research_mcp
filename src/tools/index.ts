@@ -10,6 +10,8 @@ import { registerAppraiseEvidenceTool } from './appraise-evidence.js';
 import { registerCheckReportingTool } from './check-reporting.js';
 import { registerPeerReviewTool } from './peer-review.js';
 import { registerTranslateToPracticeTool } from './translate-to-practice.js';
+import { registerDevelopInstrumentTool } from './develop-instrument.js';
+import { registerPlanAnalysisTool } from './plan-analysis.js';
 
 export function registerTools(server: McpServer): void {
   // Retrieval
@@ -18,6 +20,8 @@ export function registerTools(server: McpServer): void {
   // Research craft
   registerScopeQuestionTool(server);
   registerDesignStudyTool(server);
+  registerDevelopInstrumentTool(server);
+  registerPlanAnalysisTool(server);
   registerAppraiseEvidenceTool(server);
   registerCheckReportingTool(server);
   registerPeerReviewTool(server);
