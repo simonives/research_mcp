@@ -1,0 +1,146 @@
+/**
+ * OpenAlex connector.
+ *
+ * OpenAlex (https://openalex.org) is the primary scholarly index: free, no
+ * key, generous limits, and broad coverage. We request only the fields we
+ * need via `select` to keep responses small.
+ */
+
+import { getJson } from './http.js';
+
+const BASE = 'https://api.openalex.org';
+
+const WORK_FIELDS = [
+  'id',
+  'doi',
+  'title',
+  'display_name',
+  'publication_year',
+  'type',
+  'cited_by_count',
+  'authorships',
+  'primary_location',
+  'open_access',
+  'abstract_inverted_index',
+].join(',');
+
+/** A concise, flattened view of an OpenAlex work. */
+export interface Work {
+  id: string;
+  openAlexId: string;
+  doi?: string;
+  title: string;
+  year?: number;
+  type?: string;
+  venue?: string;
+  authors: string[];
+  citedByCount: number;
+  isOpenAccess: boolean;
+  oaUrl?: string;
+}
+
+export interface SearchOptions {
+  fromYear?: number;
+  toYear?: number;
+  openAccessOnly?: boolean;
+  type?: string;
+  perPage?: number;
+  page?: number;
+}
+
+interface RawAuthorship {
+  author?: { display_name?: string };
+}
+interface RawWork {
+  id?: string;
+  doi?: string | null;
+  title?: string | null;
+  display_name?: string | null;
+  publication_year?: number;
+  type?: string;
+  cited_by_count?: number;
+  authorships?: RawAuthorship[];
+  primary_location?: { source?: { display_name?: string }; pdf_url?: string | null } | null;
+  open_access?: { is_oa?: boolean; oa_url?: string | null };
+}
+interface WorksResponse {
+  meta?: { count?: number };
+  results?: RawWork[];
+}
+
+function shortId(openAlexId: string | undefined): string {
+  if (!openAlexId) return '';
+  return openAlexId.replace('https://openalex.org/', '');
+}
+
+export function mapWork(raw: RawWork): Work {
+  const authors = (raw.authorships ?? [])
+    .map((a) => a.author?.display_name)
+    .filter((n): n is string => Boolean(n));
+
+  const work: Work = {
+    id: shortId(raw.id),
+    openAlexId: raw.id ?? '',
+    title: raw.title ?? raw.display_name ?? '(untitled)',
+    authors,
+    citedByCount: raw.cited_by_count ?? 0,
+    isOpenAccess: raw.open_access?.is_oa ?? false,
+  };
+  if (raw.type !== undefined) work.type = raw.type;
+  if (raw.publication_year !== undefined) work.year = raw.publication_year;
+  if (raw.doi) work.doi = raw.doi.replace('https://doi.org/', '');
+  const venue = raw.primary_location?.source?.display_name;
+  if (venue) work.venue = venue;
+  const oaUrl = raw.open_access?.oa_url ?? raw.primary_location?.pdf_url ?? undefined;
+  if (oaUrl) work.oaUrl = oaUrl;
+  return work;
+}
+
+export interface SearchResult {
+  total: number;
+  page: number;
+  perPage: number;
+  works: Work[];
+}
+
+export async function searchWorks(query: string, options: SearchOptions = {}): Promise<SearchResult> {
+  const perPage = Math.min(Math.max(options.perPage ?? 10, 1), 50);
+  const page = Math.max(options.page ?? 1, 1);
+
+  const filters: string[] = [];
+  if (options.fromYear) filters.push(`from_publication_date:${options.fromYear}-01-01`);
+  if (options.toYear) filters.push(`to_publication_date:${options.toYear}-12-31`);
+  if (options.openAccessOnly) filters.push('is_oa:true');
+  if (options.type) filters.push(`type:${options.type}`);
+
+  const url = new URL(`${BASE}/works`);
+  url.searchParams.set('search', query);
+  if (filters.length) url.searchParams.set('filter', filters.join(','));
+  url.searchParams.set('select', WORK_FIELDS);
+  url.searchParams.set('per-page', String(perPage));
+  url.searchParams.set('page', String(page));
+  url.searchParams.set('sort', 'relevance_score:desc');
+
+  const data = await getJson<WorksResponse>(url.toString(), { mailtoParam: 'mailto' });
+  return {
+    total: data.meta?.count ?? 0,
+    page,
+    perPage,
+    works: (data.results ?? []).map(mapWork),
+  };
+}
+
+/** Fetch a single work by OpenAlex ID, DOI, or full URL. */
+export async function getWork(id: string): Promise<Work> {
+  const ident = id.startsWith('http') ? id : id.includes('/') ? `https://doi.org/${id}` : id;
+  const path = ident.startsWith('https://openalex.org/')
+    ? ident.replace('https://openalex.org/', '')
+    : ident.startsWith('https://doi.org/')
+      ? `doi:${ident.replace('https://doi.org/', '')}`
+      : ident.match(/^10\./)
+        ? `doi:${ident}`
+        : ident;
+  const url = `${BASE}/works/${encodeURIComponent(path)}?select=${WORK_FIELDS}`;
+  const raw = await getJson<RawWork>(url, { mailtoParam: 'mailto' });
+  return mapWork(raw);
+}

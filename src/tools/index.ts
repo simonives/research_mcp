@@ -14,10 +14,12 @@ import { registerDevelopInstrumentTool } from './develop-instrument.js';
 import { registerPlanAnalysisTool } from './plan-analysis.js';
 import { registerSynthesiseEvidenceTool } from './synthesise-evidence.js';
 import { registerAssessEthicsTool } from './assess-ethics.js';
+import { registerSearchLiteratureTool } from './search-literature.js';
 
 export function registerTools(server: McpServer): void {
-  // Retrieval
+  // Retrieval & literature
   registerFetchUrlTool(server);
+  registerSearchLiteratureTool(server);
 
   // Research craft — in lifecycle order
   registerScopeQuestionTool(server);
