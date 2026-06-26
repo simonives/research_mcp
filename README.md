@@ -43,9 +43,15 @@ See [`PROJECT_PLAN.md`](./PROJECT_PLAN.md) for the full roadmap and the complete
 
 ## Status
 
-🚧 **Early development.** Project scaffolding and plan are in place; Phase 1 implementation is next.
+✅ **Phase 1 complete.** The server runs and exposes **11 tools**, **4 workflow prompts**, and **8 readable canon resources**. Phase 2 (scholarly connectors + Zotero/Obsidian) is next.
 
-## Quick start (once Phase 1 lands)
+**Tools:** `fetch-url` (server-side retrieval) · `scope-question` · `design-study` · `develop-instrument` · `plan-analysis` · `appraise-evidence` · `synthesise-evidence` · `check-reporting` · `peer-review` · `assess-ethics` · `translate-to-practice`
+
+**Workflow prompts:** `study-design-sprint` · `systematic-review` · `evidence-brief` · `peer-review-pass`
+
+**Resources:** `research://research-design` · `appraisal` · `reporting-standards` · `measurement` · `analysis` · `synthesis` · `ethics` · `practice-translation`
+
+## Quick start
 
 ```bash
 git clone https://github.com/simonives/research_mcp.git
