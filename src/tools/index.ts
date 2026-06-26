@@ -14,6 +14,7 @@ import { registerPeerReviewTool } from './peer-review.js';
 import { registerTranslateToPracticeTool } from './translate-to-practice.js';
 import { registerPeopleAnalyticsPresetTool } from './people-analytics-preset.js';
 import { registerWorkforceSurveyTemplateTool } from './workforce-survey-template.js';
+import { registerGovernanceCheckTool } from './governance-check.js';
 import { registerDevelopInstrumentTool } from './develop-instrument.js';
 import { registerPlanAnalysisTool } from './plan-analysis.js';
 import { registerSynthesiseEvidenceTool } from './synthesise-evidence.js';
@@ -66,4 +67,5 @@ export function registerTools(server: McpServer): void {
   // HR / people-analytics lens
   registerPeopleAnalyticsPresetTool(server);
   registerWorkforceSurveyTemplateTool(server);
+  registerGovernanceCheckTool(server);
 }

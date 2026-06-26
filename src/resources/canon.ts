@@ -19,6 +19,7 @@ import * as ethics from '../lib/data/ethics.js';
 import * as sourceHierarchy from '../lib/data/source-hierarchy.js';
 import * as practiceTranslation from '../lib/data/practice-translation.js';
 import * as hrLens from '../lib/data/hr-lens.js';
+import * as governance from '../lib/data/governance.js';
 
 interface CanonResource {
   name: string;
@@ -87,6 +88,12 @@ const CANON: CanonResource[] = [
     slug: 'hr-lens',
     description: 'HR / people-analytics canon: research presets (engagement, attrition, selection, DEI, wellbeing, performance) with validated instruments, validated-style survey blocks, and people-data governance flags.',
     module: hrLens,
+  },
+  {
+    name: 'governance',
+    slug: 'governance',
+    description: 'AI/data governance canon: risk tiers (EU AI Act-style, HR-contextualised), the governance-dimension checklist (NIST AI RMF / OECD / ISO 42001-aligned), and committee escalation triggers.',
+    module: governance,
   },
 ];
 
