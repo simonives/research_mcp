@@ -9,6 +9,8 @@
  * stderr via the logger.
  */
 
+// MUST be first: populates process.env from .env before other modules load.
+import './lib/load-env.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { logger } from './logger.js';
