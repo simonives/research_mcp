@@ -43,17 +43,21 @@ See [`PROJECT_PLAN.md`](./PROJECT_PLAN.md) for the full roadmap and the complete
 
 ## Status
 
-✅ **Phases 1 & 2 complete.** The server runs and exposes **22 tools**, **4 workflow prompts**, and **8 readable canon resources**. Phase 3 (HR-lens presets, `governance-check`, structured outputs, evals) is next.
+✅ **Phases 1 & 2 complete.** The server runs and exposes **24 tools**, **4 workflow prompts**, and **9 readable canon resources**. Phase 3 (HR-lens presets, `governance-check`, structured outputs, evals) is next.
 
-**Craft tools:** `scope-question` · `design-study` · `develop-instrument` · `plan-analysis` · `appraise-evidence` · `synthesise-evidence` · `check-reporting` · `peer-review` · `assess-ethics` · `translate-to-practice`
+**Craft tools:** `scope-question` · `design-study` · `develop-instrument` · `plan-analysis` · `appraise-evidence` · `appraise-source` · `synthesise-evidence` · `check-reporting` · `peer-review` · `assess-ethics` · `translate-to-practice`
 
-**Retrieval & literature:** `fetch-url` (server-side retrieval) · `search-literature` (OpenAlex) · `fetch-paper` · `extract-from-pdf` · `citation-graph` · `author-profile` · `export-bibliography` (BibTeX/RIS/CSL)
+**Retrieval & discovery:** `fetch-url` (server-side retrieval) · `web-search` (open web) · `search-literature` (OpenAlex · Crossref · arXiv · OSF/SocArXiv/PsyArXiv) · `fetch-paper` (+ Unpaywall) · `extract-from-pdf` · `citation-graph` · `author-profile` · `export-bibliography` (BibTeX/RIS/CSL)
 
 **Local integrations:** `zotero-search` · `zotero-save` · `vault-search` · `vault-read` · `vault-write-note` (Obsidian)
 
 **Workflow prompts:** `study-design-sprint` · `systematic-review` · `evidence-brief` · `peer-review-pass`
 
-**Resources:** `research://research-design` · `appraisal` · `reporting-standards` · `measurement` · `analysis` · `synthesis` · `ethics` · `practice-translation`
+**Resources:** `research://research-design` · `appraisal` · `reporting-standards` · `measurement` · `analysis` · `synthesis` · `ethics` · `source-hierarchy` · `practice-translation`
+
+### Source-quality cadence
+
+Discovery spans peer-reviewed literature *and* the open web, governed by a 7-tier [source-quality cadence](src/lib/data/source-hierarchy.ts): syntheses → peer-reviewed → preprints → official/primary documents → expert secondary → interested primary → general web. Results are ranked so cited, peer-reviewed work outranks zero-citation preprints, but the cadence descends legitimately for novel or fast-moving topics (e.g. an emerging AI legal matter) where primary documents and expert analysis outweigh thin academic evidence. `appraise-source` weighs any non-study source by provenance and interest.
 
 ### Optional configuration (environment variables)
 
@@ -61,9 +65,14 @@ See [`PROJECT_PLAN.md`](./PROJECT_PLAN.md) for the full roadmap and the complete
 |----------|---------|
 | `RESEARCH_MCP_OBSIDIAN_VAULT` | Path to an Obsidian vault → activates the `vault-*` tools |
 | `RESEARCH_MCP_ZOTERO_URL` | Override the Zotero local API base (default `http://localhost:23119/api`) |
-| `RESEARCH_MCP_CONTACT` | Email for scholarly-API "polite pools" (better rate limits) |
+| `RESEARCH_MCP_CONTACT` | Email for scholarly-API "polite pools" and to enable the Unpaywall OA resolver |
 | `RESEARCH_MCP_USER_AGENT` | Override the browser User-Agent used by `fetch-url` |
 | `RESEARCH_MCP_CACHE_DIR` | Where retrieved files and API responses are cached |
+| `RESEARCH_MCP_BRAVE_KEY` | Brave Search API key → reliable backend for `web-search` (free tier) |
+| `RESEARCH_MCP_SEARXNG_URL` | A SearXNG instance URL → self-hosted backend for `web-search` |
+| `RESEARCH_MCP_SEARCH_BACKEND` | Force `web-search` backend: `duckduckgo` (default, keyless best-effort), `brave`, or `searxng` |
+
+> **Note on `web-search`:** keyless scraping (DuckDuckGo) is frequently bot-blocked from a server IP. For reliable server-side web search, set `RESEARCH_MCP_BRAVE_KEY` or `RESEARCH_MCP_SEARXNG_URL`; otherwise use the assistant's own web search for discovery and `fetch-url` to retrieve. Shadow libraries (e.g. LibGen) are deliberately **not** integrated; for paywalled works use Unpaywall OA, a `cookie_file` for entitled access, or interlibrary loan.
 
 Zotero tools also require the Zotero 7+ desktop app running with its local API enabled.
 
