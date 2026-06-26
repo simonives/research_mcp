@@ -1,11 +1,12 @@
 /**
  * Resources barrel — registers the methodology knowledge base with the
- * McpServer instance. Populated in Phase 1 as the canon is codified.
+ * McpServer instance. The canon (src/lib/data) is exposed as readable
+ * research:// resources so clients can consult it directly.
  */
 
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { registerCanonResources } from './canon.js';
 
-export function registerResources(_server: McpServer): void {
-  // Methodology resources (research-design, reporting-standards, ethics, …)
-  // are registered here as they are codified into src/lib/data/.
+export function registerResources(server: McpServer): void {
+  registerCanonResources(server);
 }
