@@ -43,17 +43,28 @@ See [`PROJECT_PLAN.md`](./PROJECT_PLAN.md) for the full roadmap and the complete
 
 ## Status
 
-✅ **Phases 1 & 2 complete.** The server runs and exposes **24 tools**, **4 workflow prompts**, and **9 readable canon resources**. Phase 3 (HR-lens presets, `governance-check`, structured outputs, evals) is next.
+✅ **Phases 1–3 complete.** The server runs and exposes **27 tools**, **4 workflow prompts**, and **11 readable canon resources**, with a regression test harness (`npm test`).
 
 **Craft tools:** `scope-question` · `design-study` · `develop-instrument` · `plan-analysis` · `appraise-evidence` · `appraise-source` · `synthesise-evidence` · `check-reporting` · `peer-review` · `assess-ethics` · `translate-to-practice`
 
-**Retrieval & discovery:** `fetch-url` (server-side retrieval) · `web-search` (open web) · `search-literature` (OpenAlex · Crossref · arXiv · OSF/SocArXiv/PsyArXiv) · `fetch-paper` (+ Unpaywall) · `extract-from-pdf` · `citation-graph` · `author-profile` · `export-bibliography` (BibTeX/RIS/CSL)
+**Retrieval & discovery:** `fetch-url` (server-side retrieval, headless-Chrome tier) · `web-search` (open web) · `search-literature` (OpenAlex · Crossref · arXiv · OSF/SocArXiv/PsyArXiv) · `fetch-paper` (+ Unpaywall) · `extract-from-pdf` · `citation-graph` · `author-profile` · `export-bibliography` (BibTeX/RIS/CSL)
 
 **Local integrations:** `zotero-search` · `zotero-save` · `vault-search` · `vault-read` · `vault-write-note` (Obsidian)
 
+**HR / people-analytics lens:** `people-analytics-preset` · `workforce-survey-template` · `governance-check`
+
 **Workflow prompts:** `study-design-sprint` · `systematic-review` · `evidence-brief` · `peer-review-pass`
 
-**Resources:** `research://research-design` · `appraisal` · `reporting-standards` · `measurement` · `analysis` · `synthesis` · `ethics` · `source-hierarchy` · `practice-translation`
+**Resources:** `research://research-design` · `appraisal` · `reporting-standards` · `measurement` · `analysis` · `synthesis` · `ethics` · `source-hierarchy` · `practice-translation` · `hr-lens` · `governance`
+
+The data tools (`search-literature`, `web-search`, `author-profile`, `citation-graph`) also return machine-readable `structuredContent`.
+
+## Testing
+
+```bash
+npm test          # offline regression suite (CI-safe)
+npm run test:online   # + live connector checks (network)
+```
 
 ### Source-quality cadence
 
