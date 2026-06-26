@@ -31,6 +31,8 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_BYTES = 25 * 1024 * 1024;
 /** Cap on extracted content returned to the model. */
 export const CONTENT_CHAR_LIMIT = 50_000;
+/** Below this many chars of extracted HTML, auto mode suspects a client-rendered SPA and tries Chrome. */
+const THIN_CONTENT_THRESHOLD = 500;
 
 export interface FetchOptions {
   timeoutMs?: number;
@@ -231,7 +233,29 @@ export async function fetchUrl(url: string, options: FetchOptions = {}): Promise
     raw = await runLadder(url, opts, notes);
   }
 
-  return finalise(url, raw, opts, notes);
+  let result = await finalise(url, raw, opts, notes);
+
+  // Auto mode: if a page returned thin HTML (a client-rendered SPA), re-fetch
+  // with headless Chrome to render it — provided Chrome wasn't already used.
+  if (
+    opts.method === 'auto' &&
+    result.kind === 'html' &&
+    result.method !== 'chrome' &&
+    result.content.trim().length < THIN_CONTENT_THRESHOLD
+  ) {
+    try {
+      const chromeRaw = await fetchWithChrome(url, opts);
+      notes.push('Page looked client-rendered (thin content); re-fetched with headless Chrome.');
+      const chromeResult = await finalise(url, chromeRaw, opts, notes);
+      if (chromeResult.content.trim().length > result.content.trim().length) {
+        result = chromeResult;
+      }
+    } catch (error) {
+      notes.push(`Could not render with headless Chrome: ${(error as Error).message}`);
+    }
+  }
+
+  return result;
 }
 
 async function runSingle(
