@@ -19,6 +19,7 @@ import { registerFetchPaperTool } from './fetch-paper.js';
 import { registerExtractFromPdfTool } from './extract-from-pdf.js';
 import { registerCitationGraphTool } from './citation-graph.js';
 import { registerAuthorProfileTool } from './author-profile.js';
+import { registerExportBibliographyTool } from './export-bibliography.js';
 
 export function registerTools(server: McpServer): void {
   // Retrieval & literature
@@ -28,6 +29,7 @@ export function registerTools(server: McpServer): void {
   registerExtractFromPdfTool(server);
   registerCitationGraphTool(server);
   registerAuthorProfileTool(server);
+  registerExportBibliographyTool(server);
 
   // Research craft — in lifecycle order
   registerScopeQuestionTool(server);
