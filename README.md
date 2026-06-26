@@ -43,13 +43,29 @@ See [`PROJECT_PLAN.md`](./PROJECT_PLAN.md) for the full roadmap and the complete
 
 ## Status
 
-✅ **Phase 1 complete.** The server runs and exposes **11 tools**, **4 workflow prompts**, and **8 readable canon resources**. Phase 2 (scholarly connectors + Zotero/Obsidian) is next.
+✅ **Phases 1 & 2 complete.** The server runs and exposes **22 tools**, **4 workflow prompts**, and **8 readable canon resources**. Phase 3 (HR-lens presets, `governance-check`, structured outputs, evals) is next.
 
-**Tools:** `fetch-url` (server-side retrieval) · `scope-question` · `design-study` · `develop-instrument` · `plan-analysis` · `appraise-evidence` · `synthesise-evidence` · `check-reporting` · `peer-review` · `assess-ethics` · `translate-to-practice`
+**Craft tools:** `scope-question` · `design-study` · `develop-instrument` · `plan-analysis` · `appraise-evidence` · `synthesise-evidence` · `check-reporting` · `peer-review` · `assess-ethics` · `translate-to-practice`
+
+**Retrieval & literature:** `fetch-url` (server-side retrieval) · `search-literature` (OpenAlex) · `fetch-paper` · `extract-from-pdf` · `citation-graph` · `author-profile` · `export-bibliography` (BibTeX/RIS/CSL)
+
+**Local integrations:** `zotero-search` · `zotero-save` · `vault-search` · `vault-read` · `vault-write-note` (Obsidian)
 
 **Workflow prompts:** `study-design-sprint` · `systematic-review` · `evidence-brief` · `peer-review-pass`
 
 **Resources:** `research://research-design` · `appraisal` · `reporting-standards` · `measurement` · `analysis` · `synthesis` · `ethics` · `practice-translation`
+
+### Optional configuration (environment variables)
+
+| Variable | Enables |
+|----------|---------|
+| `RESEARCH_MCP_OBSIDIAN_VAULT` | Path to an Obsidian vault → activates the `vault-*` tools |
+| `RESEARCH_MCP_ZOTERO_URL` | Override the Zotero local API base (default `http://localhost:23119/api`) |
+| `RESEARCH_MCP_CONTACT` | Email for scholarly-API "polite pools" (better rate limits) |
+| `RESEARCH_MCP_USER_AGENT` | Override the browser User-Agent used by `fetch-url` |
+| `RESEARCH_MCP_CACHE_DIR` | Where retrieved files and API responses are cached |
+
+Zotero tools also require the Zotero 7+ desktop app running with its local API enabled.
 
 ## Quick start
 

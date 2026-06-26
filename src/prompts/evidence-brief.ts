@@ -40,7 +40,7 @@ export function registerEvidenceBriefPrompt(server: McpServer): void {
               '',
               'Be rigorous but time-boxed. State the limits of a rapid review (it trades comprehensiveness for speed) and do not overclaim.',
               '',
-              '1. **Gather** — use `fetch-url` to retrieve the most relevant, highest-quality sources you can find for the question.',
+              '1. **Gather** — call `search-literature` (favour recent reviews and high-citation work) to find the best sources; use `fetch-paper` / `extract-from-pdf` for full text where needed.',
               '2. **Weight** — call `appraise-evidence` on the key sources; prioritise the strongest evidence and note the weak.',
               '3. **Synthesise** — call `synthesise-evidence` (review_type: rapid) for a concise, honest synthesis with a certainty judgement.',
               `4. **Translate** — call \`translate-to-practice\` (audience: ${args.audience ?? 'executive'}) to produce the brief.`,
