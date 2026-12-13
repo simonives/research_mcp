@@ -10,18 +10,41 @@ import { join } from 'node:path';
 export const CACHE_MAX_BYTES = 512 * 1024 * 1024;
 const BROWSER_SLOTS = 2;
 
-/** Where retrieved bodies are written and kept. */
+/** Where retrieved bodies are written and kept; the API cache has its own folder beside it. */
 export function cacheDir(): string {
-  return process.env['RESEARCH_MCP_CACHE_DIR'] ?? join(tmpdir(), 'research-mcp', 'fetch');
+  return join(process.env['RESEARCH_MCP_CACHE_DIR'] ?? join(tmpdir(), 'research-mcp'), 'fetch');
 }
 
 let running = 0;
 const waiting: (() => void)[] = [];
 
+/** Take a browser slot, giving up after `waitMs` if one is given. */
+async function takeSlot(waitMs: number | undefined): Promise<void> {
+  if (running < BROWSER_SLOTS) {
+    running += 1;
+    return;
+  }
+  await new Promise<void>((resolve, reject) => {
+    let timer: NodeJS.Timeout | undefined;
+    const take = (): void => {
+      clearTimeout(timer);
+      resolve();
+    };
+    waiting.push(take);
+    if (waitMs === undefined) return;
+    timer = setTimeout(
+      () => {
+        waiting.splice(waiting.indexOf(take), 1);
+        reject(new Error('no browser free'));
+      },
+      Math.max(0, waitMs),
+    );
+  });
+}
+
 /** Run `fn` once one of the browser slots is free. */
-export async function withBrowserSlot<T>(fn: () => Promise<T>): Promise<T> {
-  if (running < BROWSER_SLOTS) running += 1;
-  else await new Promise<void>((resolve) => waiting.push(resolve));
+export async function withBrowserSlot<T>(fn: () => Promise<T>, waitMs?: number): Promise<T> {
+  await takeSlot(waitMs);
   try {
     return await fn();
   } finally {

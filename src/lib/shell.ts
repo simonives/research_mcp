@@ -13,7 +13,7 @@
  * Never widen the allowlist without a security review (see CONTRIBUTING.md).
  */
 
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { logger } from '../logger.js';
 
@@ -30,6 +30,10 @@ export interface RunOptions {
   maxBuffer?: number;
   /** Treat a non-zero exit code as success (some tools, e.g. wget, exit non-zero on HTTP errors but still write useful output). */
   allowNonZeroExit?: boolean;
+  /** For a binary that starts processes of its own: run it in its own process group and SIGKILL the whole group. */
+  killGroup?: boolean;
+  /** Stop the process early; the call then throws, whatever allowNonZeroExit says. */
+  signal?: AbortSignal;
 }
 
 export interface RunResult {
@@ -50,6 +54,71 @@ const CURL_GUARD_ARGS = ['--proto', '=http,https', '--proto-redir', '=http,https
 
 function isAllowed(binary: string): binary is AllowedBinary {
   return (ALLOWED_BINARIES as readonly string[]).includes(binary);
+}
+
+interface Output {
+  stdout: string;
+  stderr: string;
+}
+
+/**
+ * execFile, but the child leads its own process group and the group is killed:
+ * on timeout, abort or too much output, and again when the child exits, so that
+ * nothing it started is left running. Errors have the shape execFile's have.
+ */
+function execGroup(
+  binary: AllowedBinary,
+  args: string[],
+  limits: { timeoutMs: number; maxBuffer: number; signal?: AbortSignal },
+): Promise<Output> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(binary, args, { detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const chunks: Record<keyof Output, Buffer[]> = { stdout: [], stderr: [] };
+    let size = 0;
+    let killed = false;
+    let spawnError: Error | undefined;
+
+    const killGroup = (): void => {
+      if (child.pid === undefined) return;
+      try {
+        process.kill(-child.pid, 'SIGKILL');
+      } catch {
+        // The group has already gone.
+      }
+    };
+    const stop = (): void => {
+      killed = true;
+      killGroup();
+      // Anything that left the group must not keep the pipes, and so this call, open.
+      child.stdout.destroy();
+      child.stderr.destroy();
+    };
+
+    const timer = setTimeout(stop, limits.timeoutMs);
+    limits.signal?.addEventListener('abort', stop);
+    if (limits.signal?.aborted) stop();
+
+    for (const name of ['stdout', 'stderr'] as const) {
+      child[name].on('data', (chunk: Buffer) => {
+        size += chunk.length;
+        if (size > limits.maxBuffer) stop();
+        else chunks[name].push(chunk);
+      });
+    }
+    child.on('error', (error) => (spawnError = error));
+    child.on('exit', killGroup);
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      limits.signal?.removeEventListener('abort', stop);
+      const output: Output = {
+        stdout: Buffer.concat(chunks.stdout).toString('utf8'),
+        stderr: Buffer.concat(chunks.stderr).toString('utf8'),
+      };
+      if (spawnError) reject(spawnError);
+      else if (code === 0 && !killed) resolve(output);
+      else reject(Object.assign(new Error(`${binary} exited with ${String(code)}`), output, { code, killed }));
+    });
+  });
 }
 
 /**
@@ -74,15 +143,21 @@ export async function run(
   // A proxy URL may carry a password; keep it out of the log.
   logger.debug('shell.run', { binary, args: argv.map((a) => a.replace(/\/\/[^/@\s]+@/, '//***@')) });
 
+  const { killGroup, signal } = options;
   try {
-    const { stdout, stderr } = await execFileAsync(binary, argv, {
-      timeout: timeoutMs,
-      maxBuffer,
-      windowsHide: true,
-      encoding: 'utf8',
-    });
+    const { stdout, stderr } = killGroup
+      ? await execGroup(binary, argv, { timeoutMs, maxBuffer, ...(signal ? { signal } : {}) })
+      : await execFileAsync(binary, argv, {
+          timeout: timeoutMs,
+          maxBuffer,
+          windowsHide: true,
+          encoding: 'utf8',
+          ...(signal ? { signal } : {}),
+        });
     return { stdout, stderr, code: 0 };
   } catch (error: unknown) {
+    if (signal?.aborted) throw new Error(`'${binary}' was aborted`);
+
     const err = error as NodeJS.ErrnoException & {
       stdout?: string;
       stderr?: string;

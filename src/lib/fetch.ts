@@ -8,7 +8,8 @@
  *   D. chrome    — headless Chromium via Playwright for client-rendered pages.
  *                  Optional dependency, lazy-loaded.
  *
- * When RESEARCH_MCP_PROXY is set, every rung connects through it.
+ * When RESEARCH_MCP_PROXY is set, every rung connects through it. The whole
+ * ladder has a deadline, so that it answers before the caller gives up.
  */
 
 import { randomUUID } from 'node:crypto';
@@ -17,7 +18,7 @@ import { join } from 'node:path';
 import { run } from './shell.js';
 import { extractFromFile, normaliseContentType } from './extract.js';
 import { CACHE_MAX_BYTES, cacheDir, evictCache, withBrowserSlot } from './limits.js';
-import { fetchWithScrapling } from './scrapling.js';
+import { fetchWithScrapling, SCRAPLING_NEEDS_MS } from './scrapling.js';
 import { assertPublicWebUrl } from './url-policy.js';
 import { logger } from '../logger.js';
 import type { ContentKind, FetchResult, RawFetch, RetrievalMethod } from './types.js';
@@ -28,6 +29,13 @@ const DEFAULT_UA =
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_BYTES = 25 * 1024 * 1024;
+/** Time for the whole ladder, under what a client waits for a tool call. */
+const DEFAULT_DEADLINE_MS = 150_000;
+/** The least time worth starting a Chrome render with. */
+const CHROME_NEEDS_MS = 20_000;
+/** How often a wget download's size is checked. */
+const SIZE_POLL_MS = 250;
+const SCRAPLING_WARNING = 'Scrapling reports no HTTP status or redirects; the content may be an error page.';
 /** curl's exit code for a body over --max-filesize. */
 const CURL_FILESIZE_EXCEEDED = 63;
 /** Cap on extracted content returned to the model. */
@@ -40,6 +48,8 @@ export interface RungOptions {
   userAgent: string;
   maxBytes: number;
   proxy?: string;
+  /** When the whole ladder must be over, as epoch milliseconds. */
+  deadlineAt: number;
 }
 
 /** One way of retrieving a URL. It writes the body to disk and removes it if it fails. */
@@ -52,6 +62,8 @@ export interface FetchOptions {
   /** Force a specific strategy; 'auto' runs the full ladder. */
   method?: 'auto' | RetrievalMethod;
   maxBytes?: number;
+  /** Time for every attempt together (default 150 s). */
+  deadlineMs?: number;
   /** Replaces the ways of retrieving, for tests. */
   rungs?: Rungs;
 }
@@ -175,7 +187,25 @@ const fetchWithWget: Rung = (url, opts) =>
     }
     args.push('--', url);
 
-    await run('wget', args, { timeoutMs: opts.timeoutMs + 5_000, allowNonZeroExit: true });
+    // wget has no size limit of its own for one file, so watch the file grow.
+    const tooLarge = new AbortController();
+    const poll = setInterval(() => {
+      void sizeOf(bodyPath).then((size) => {
+        if (size > opts.maxBytes) tooLarge.abort();
+      });
+    }, SIZE_POLL_MS);
+    try {
+      await run('wget', args, {
+        timeoutMs: opts.timeoutMs + 5_000,
+        allowNonZeroExit: true,
+        signal: tooLarge.signal,
+      });
+    } catch (error) {
+      if (tooLarge.signal.aborted) throw new BodyTooLarge('wget', opts.maxBytes);
+      throw error;
+    } finally {
+      clearInterval(poll);
+    }
 
     const bytes = await sizeOf(bodyPath);
     if (bytes === 0) {
@@ -215,11 +245,16 @@ const fetchWithChrome: Rung = (url, opts) =>
       );
     }
 
-    const browser = await chromium.launch(chromiumLaunchOptions(opts.proxy));
+    // Time may have passed waiting for the slot. Launch and load share it.
+    const endAt = Math.min(Date.now() + opts.timeoutMs, opts.deadlineAt);
+    const left = (): number => Math.max(1, endAt - Date.now());
+    const browser = await chromium.launch({ ...chromiumLaunchOptions(opts.proxy), timeout: left() });
+    // Reading the page has no timeout of its own; closing the browser ends it.
+    const giveUp = setTimeout(() => void browser.close(), left() + 5_000);
     try {
       const context = await browser.newContext({ userAgent: opts.userAgent });
       const page = await context.newPage();
-      const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: opts.timeoutMs });
+      const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: left() });
       const status = response?.status() ?? 0;
       const html = await page.content();
       const finalUrl = page.url();
@@ -230,9 +265,10 @@ const fetchWithChrome: Rung = (url, opts) =>
         return { method: 'chrome', finalUrl, status, contentType: 'text/html', bodyPath, bytes };
       });
     } finally {
+      clearTimeout(giveUp);
       await browser.close();
     }
-  });
+  }, opts.deadlineAt - Date.now() - CHROME_NEEDS_MS);
 
 // --- Orchestration -----------------------------------------------------------
 
@@ -271,13 +307,17 @@ export async function fetchUrl(rawUrl: string, options: FetchOptions = {}): Prom
     userAgent: options.userAgent ?? DEFAULT_UA,
     maxBytes: options.maxBytes ?? DEFAULT_MAX_BYTES,
     ...(proxy ? { proxy } : {}),
+    deadlineAt: Date.now() + (options.deadlineMs ?? DEFAULT_DEADLINE_MS),
   };
   const method = options.method ?? 'auto';
   const rungs = options.rungs ?? RUNGS;
+  const timeLeft = (): number => opts.deadlineAt - Date.now();
 
   const bodies: string[] = [];
   const attempt: Attempt = async (rung) => {
-    const raw = await rungs[rung](url, opts);
+    const left = timeLeft();
+    if (left <= 0) throw new Error(`${rung}: the time limit was reached`);
+    const raw = await rungs[rung](url, { ...opts, timeoutMs: Math.min(opts.timeoutMs, left) });
     bodies.push(raw.bodyPath);
     const bytes = await sizeOf(raw.bodyPath);
     if (bytes > opts.maxBytes) throw new BodyTooLarge(rung, opts.maxBytes);
@@ -286,18 +326,25 @@ export async function fetchUrl(rawUrl: string, options: FetchOptions = {}): Prom
 
   const notes: string[] = [];
   try {
-    const raw = method === 'auto' ? await runLadder(attempt, notes) : await attempt(method);
+    let raw: RawFetch;
+    if (method === 'auto') raw = await runLadder(attempt, notes, timeLeft);
+    else if (method === 'scrapling') raw = await solve(attempt);
+    else raw = await attempt(method);
+    if (raw.method === 'scrapling') notes.push(SCRAPLING_WARNING);
     let result = await finalise(url, raw, notes);
 
     // Auto mode: if a page returned thin HTML (a client-rendered SPA), re-fetch
-    // with headless Chrome to render it — provided Chrome wasn't already used.
+    // with headless Chrome to render it — provided no browser has rendered it.
     if (
       method === 'auto' &&
       result.kind === 'html' &&
       result.method !== 'chrome' &&
+      result.method !== 'scrapling' &&
       result.content.trim().length < THIN_CONTENT_THRESHOLD
     ) {
-      try {
+      if (timeLeft() < CHROME_NEEDS_MS) {
+        notes.push('Page looked client-rendered; headless Chrome skipped, too little time left.');
+      } else try {
         const chromeRaw = await attempt('chrome');
         notes.push('Page looked client-rendered (thin content); re-fetched with headless Chrome.');
         const chromeResult = await finalise(url, chromeRaw, notes);
@@ -319,7 +366,14 @@ export async function fetchUrl(rawUrl: string, options: FetchOptions = {}): Prom
   }
 }
 
-async function runLadder(attempt: Attempt, notes: string[]): Promise<RawFetch> {
+/** A Scrapling fetch; a challenge page means it did not get through. */
+async function solve(attempt: Attempt): Promise<RawFetch> {
+  const solved = await attempt('scrapling');
+  if (await isChallengePage(solved)) throw new Error('Scrapling was still served a challenge page');
+  return solved;
+}
+
+async function runLadder(attempt: Attempt, notes: string[], timeLeft: () => number): Promise<RawFetch> {
   let raw: RawFetch;
 
   // A. curl, then B. wget. An oversize body ends the ladder: it is as big either way.
@@ -341,13 +395,14 @@ async function runLadder(attempt: Attempt, notes: string[]): Promise<RawFetch> {
   const challenge = await isChallengePage(raw);
   if (!blockedStatus && !challenge) return raw;
 
-  notes.push(
-    `Primary fetch looked blocked (status ${raw.status}${challenge ? ', JS challenge detected' : ''}); escalating to Scrapling`,
-  );
+  const blocked = `Primary fetch looked blocked (status ${raw.status}${challenge ? ', JS challenge detected' : ''})`;
+  if (timeLeft() < SCRAPLING_NEEDS_MS) {
+    notes.push(`${blocked}; Scrapling skipped, too little time left.`);
+    return raw;
+  }
+  notes.push(`${blocked}; escalating to Scrapling`);
   try {
-    const solved = await attempt('scrapling');
-    if (await isChallengePage(solved)) throw new Error('still served a challenge page');
-    return solved;
+    return await solve(attempt);
   } catch (error) {
     notes.push(`Scrapling failed: ${(error as Error).message}. Keeping the earlier response.`);
     return raw;

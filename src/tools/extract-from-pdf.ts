@@ -6,7 +6,7 @@
  * local profile takes only local file paths.
  */
 
-import { stat } from 'node:fs/promises';
+import { rm, stat } from 'node:fs/promises';
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { fetchUrl, CONTENT_CHAR_LIMIT } from '../lib/fetch.js';
@@ -60,6 +60,8 @@ export function registerExtractFromPdfTool(server: McpServer, profile: Profile):
       },
     },
     async (args) => {
+      // Set only for a file this call downloaded, never for a caller's own.
+      let downloaded: string | undefined;
       try {
         let pdfPath = args.source;
         let provenance = `local file: ${args.source}`;
@@ -71,6 +73,7 @@ export function registerExtractFromPdfTool(server: McpServer, profile: Profile):
             );
           }
           const fetched = await fetchUrl(args.source);
+          downloaded = fetched.savedPath;
           if (!fetched.savedPath || fetched.kind !== 'pdf') {
             return {
               content: [
@@ -121,6 +124,8 @@ export function registerExtractFromPdfTool(server: McpServer, profile: Profile):
           isError: true,
           content: [{ type: 'text', text: `Could not extract PDF text: ${message}` }],
         };
+      } finally {
+        if (downloaded) await rm(downloaded, { force: true });
       }
     },
   );

@@ -2,15 +2,16 @@ import test, { after, before, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { mkdtemp, readdir, rm, truncate, utimes, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, truncate, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { chromiumLaunchOptions, fetchUrl, type Rungs } from '../src/lib/fetch.js';
-import { evictCache, withBrowserSlot } from '../src/lib/limits.js';
-import { runScrapling } from '../src/lib/scrapling.js';
+import { chromiumLaunchOptions, fetchUrl, type RungOptions, type Rungs } from '../src/lib/fetch.js';
+import { cacheDir, evictCache, withBrowserSlot } from '../src/lib/limits.js';
+import { fetchWithScrapling, runScrapling } from '../src/lib/scrapling.js';
+import { run } from '../src/lib/shell.js';
 import { createServer as createMcpServer } from '../src/server.js';
 import type { RetrievalMethod } from '../src/lib/types.js';
 
@@ -21,6 +22,8 @@ const URL_UNDER_TEST = 'http://nonexistent.invalid/page';
 const LONG_PAGE = `<html><body><article><p>${'Readable sentence of page text. '.repeat(60)}</p></article></body></html>`;
 const CHALLENGE = '<html><head><title>Just a moment...</title></head><body>checking</body></html>';
 
+let base = '';
+/** Where fetch bodies go. */
 let cache = '';
 let proxyUrl = '';
 let closedProxy = '';
@@ -33,6 +36,16 @@ const proxy = createServer((req, res) => {
     res.write('x');
     return;
   }
+  if (req.url?.endsWith('/endless')) {
+    res.writeHead(200, { 'content-type': 'text/plain' });
+    const timer = setInterval(() => res.write(Buffer.alloc(64 * 1024, 'x')), 10);
+    res.on('close', () => clearInterval(timer));
+    return;
+  }
+  if (req.url?.endsWith('.bin')) {
+    res.writeHead(200, { 'content-type': 'application/octet-stream' }).end(Buffer.alloc(64));
+    return;
+  }
   if (req.url?.endsWith('.pdf')) {
     res.writeHead(200, { 'content-type': 'application/pdf' }).end('%PDF-1.4\n');
     return;
@@ -41,8 +54,10 @@ const proxy = createServer((req, res) => {
 });
 
 before(async () => {
-  cache = await mkdtemp(join(tmpdir(), 'ladder-test-'));
-  process.env['RESEARCH_MCP_CACHE_DIR'] = cache;
+  base = await mkdtemp(join(tmpdir(), 'ladder-test-'));
+  process.env['RESEARCH_MCP_CACHE_DIR'] = base;
+  cache = join(base, 'fetch');
+  await mkdir(cache);
   await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve));
   proxyUrl = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`;
   const spare = createServer();
@@ -54,7 +69,7 @@ before(async () => {
 after(async () => {
   proxy.closeAllConnections();
   proxy.close();
-  await rm(cache, { recursive: true, force: true });
+  await rm(base, { recursive: true, force: true });
 });
 
 beforeEach(() => {
@@ -68,17 +83,25 @@ interface Reply {
   contentType?: string;
   size?: number;
   fail?: string;
+  delayMs?: number;
 }
 
 /** Injected rungs that write their reply to a body file, as the real ones do. */
-function fakeRungs(replies: Partial<Record<RetrievalMethod, Reply>>): { rungs: Rungs; calls: RetrievalMethod[] } {
+function fakeRungs(replies: Partial<Record<RetrievalMethod, Reply>>): {
+  rungs: Rungs;
+  calls: RetrievalMethod[];
+  given: Partial<Record<RetrievalMethod, RungOptions>>;
+} {
   const calls: RetrievalMethod[] = [];
+  const given: Partial<Record<RetrievalMethod, RungOptions>> = {};
   const rungs = Object.fromEntries(
     (['curl', 'wget', 'scrapling', 'chrome'] as const).map((method) => [
       method,
-      async (url: string) => {
+      async (url: string, opts: RungOptions) => {
         calls.push(method);
+        given[method] = opts;
         const reply = replies[method] ?? { fail: `${method} not expected` };
+        if (reply.delayMs) await new Promise((resolve) => setTimeout(resolve, reply.delayMs));
         if (reply.fail) throw new Error(reply.fail);
         const bodyPath = join(cache, `body-${randomUUID()}`);
         await writeFile(bodyPath, reply.body ?? LONG_PAGE);
@@ -94,7 +117,7 @@ function fakeRungs(replies: Partial<Record<RetrievalMethod, Reply>>): { rungs: R
       },
     ]),
   ) as Rungs;
-  return { rungs, calls };
+  return { rungs, calls, given };
 }
 
 const bodyFiles = async (): Promise<string[]> => (await readdir(cache)).filter((n) => n.startsWith('body-'));
@@ -205,9 +228,9 @@ test('with the proxy port closed, fetchUrl rejects within the timeout', async ()
 });
 
 test('runScrapling solves Cloudflare challenges and passes the proxy only when set', async () => {
-  const calls: { binary: string; args: string[]; timeoutMs: number }[] = [];
-  const exec = async (binary: string, args: string[], options?: { timeoutMs?: number }) => {
-    calls.push({ binary, args, timeoutMs: options?.timeoutMs ?? 0 });
+  const calls: { binary: string; args: string[]; timeoutMs: number; killGroup: boolean }[] = [];
+  const exec = async (binary: string, args: string[], options?: { timeoutMs?: number; killGroup?: boolean }) => {
+    calls.push({ binary, args, timeoutMs: options?.timeoutMs ?? 0, killGroup: options?.killGroup ?? false });
     return { stdout: '', stderr: '', code: 0 };
   };
   await runScrapling(URL_UNDER_TEST, 'out.html', { timeoutMs: 30_000, proxy: 'http://proxy.invalid:1' }, exec);
@@ -217,6 +240,7 @@ test('runScrapling solves Cloudflare challenges and passes the proxy only when s
     '--solve-cloudflare', '--timeout', '30000', '--proxy', 'http://proxy.invalid:1',
   ]);
   assert.equal(calls[0]?.binary, 'scrapling');
+  assert.equal(calls[0]?.killGroup, true);
   // Scrapling raises its own timeout to 60s when solving challenges.
   assert.ok((calls[0]?.timeoutMs ?? 0) > 60_000);
   assert.ok(calls[1]?.args.includes('--solve-cloudflare'));
@@ -285,12 +309,235 @@ test('evictCache removes the oldest cache files first and leaves other files alo
   }
 });
 
-test('the server tools claim no user access and never report where a file was saved', async () => {
-  process.env['RESEARCH_MCP_PROXY'] = proxyUrl;
+async function connect(profile: 'server' | 'local'): Promise<Client> {
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-  await createMcpServer('server').connect(serverSide);
+  await createMcpServer(profile).connect(serverSide);
   const client = new Client({ name: 'test', version: '0' });
   await client.connect(clientSide);
+  return client;
+}
+
+/** Put a harmless node script on PATH under the name `scrapling` while `fn` runs. */
+async function withFakeScrapling<T>(script: string, fn: (dir: string) => Promise<T>): Promise<T> {
+  const dir = await mkdtemp(join(tmpdir(), 'ladder-bin-'));
+  const path = process.env['PATH'] ?? '';
+  try {
+    await writeFile(join(dir, 'scrapling'), `#!${process.execPath}\n${script}`);
+    await chmod(join(dir, 'scrapling'), 0o755);
+    process.env['PATH'] = `${dir}${delimiter}${path}`;
+    return await fn(dir);
+  } finally {
+    process.env['PATH'] = path;
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+/** Starts a child of its own that shares its output, records both pids and hangs. */
+const HANGING = `
+const { spawn } = require('node:child_process');
+const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'inherit' });
+require('node:fs').writeFileSync(__dirname + '/pid', String(child.pid));
+setTimeout(() => {}, 30000);
+`;
+
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+test('a killGroup run that times out takes its grandchildren with it', async () => {
+  await withFakeScrapling(HANGING, async (dir) => {
+    const started = Date.now();
+    await assert.rejects(run('scrapling', [], { timeoutMs: 2_000, killGroup: true }), /timed out/);
+    assert.ok(Date.now() - started < 10_000);
+    const pid = Number(await readFile(join(dir, 'pid'), 'utf8'));
+    for (let i = 0; i < 100 && isAlive(pid); i++) await new Promise((r) => setTimeout(r, 20));
+    const alive = isAlive(pid);
+    if (alive) process.kill(pid, 'SIGKILL');
+    assert.equal(alive, false, 'the grandchild outlived the timeout');
+  });
+});
+
+test('a killGroup run collects output and exit codes as before', async () => {
+  const script = `process.stdout.write('out'); process.stderr.write('err'); process.exit(Number(process.argv[2]));`;
+  await withFakeScrapling(script, async () => {
+    assert.deepEqual(await run('scrapling', ['0'], { killGroup: true }), { stdout: 'out', stderr: 'err', code: 0 });
+    assert.deepEqual(await run('scrapling', ['3'], { killGroup: true, allowNonZeroExit: true }), {
+      stdout: 'out',
+      stderr: 'err',
+      code: 3,
+    });
+    await assert.rejects(run('scrapling', ['3'], { killGroup: true }), /failed \(code 3\): err/);
+  });
+});
+
+test('fetchWithScrapling returns what the CLI wrote', async () => {
+  const script = `require('node:fs').writeFileSync(process.argv[5], '<html><body>solved</body></html>');`;
+  await withFakeScrapling(script, async () => {
+    const raw = await fetchWithScrapling(URL_UNDER_TEST, { timeoutMs: 5_000 });
+    assert.equal(raw.method, 'scrapling');
+    assert.match(await readFile(raw.bodyPath, 'utf8'), /solved/);
+    await rm(raw.bodyPath);
+  });
+});
+
+test('wget is stopped as soon as the body passes the limit', async () => {
+  process.env['RESEARCH_MCP_PROXY'] = proxyUrl;
+  const started = Date.now();
+  await assert.rejects(
+    fetchUrl('http://nonexistent.invalid/endless', { method: 'wget', timeoutMs: 20_000, maxBytes: MiB }),
+    /wget.*1 MiB.*rejected/,
+  );
+  assert.ok(Date.now() - started < 8_000);
+  assert.deepEqual(await bodyFiles(), []);
+});
+
+const NOTE = /Scrapling reports no HTTP status or redirects; the content may be an error page\./;
+
+for (const [name, replies, method] of [
+  ['escalated', { curl: { status: 403 }, scrapling: {} }, 'auto'],
+  ['forced', { scrapling: {} }, 'scrapling'],
+] as const) {
+  test(`an ${name} Scrapling result carries a warning about its status`, async () => {
+    const { rungs } = fakeRungs(replies);
+    const result = await fetchUrl(URL_UNDER_TEST, { rungs, method });
+    assert.match(result.notes.join('\n'), NOTE);
+  });
+}
+
+test('a forced Scrapling fetch that gets a challenge page fails', async () => {
+  const { rungs } = fakeRungs({ scrapling: { body: CHALLENGE } });
+  await assert.rejects(fetchUrl(URL_UNDER_TEST, { rungs, method: 'scrapling' }), /challenge page/);
+  assert.deepEqual(await bodyFiles(), []);
+});
+
+test('each rung gets the smaller of its timeout and the time left', async () => {
+  const plenty = fakeRungs({ curl: {} });
+  await fetchUrl(URL_UNDER_TEST, { rungs: plenty.rungs, timeoutMs: 30_000 });
+  assert.equal(plenty.given.curl?.timeoutMs, 30_000);
+  const short = fakeRungs({ curl: {} });
+  await fetchUrl(URL_UNDER_TEST, { rungs: short.rungs, timeoutMs: 30_000, deadlineMs: 5_000 });
+  assert.ok((short.given.curl?.timeoutMs ?? Infinity) <= 5_000);
+  // The default deadline is 150 s.
+  const long = fakeRungs({ curl: {} });
+  await fetchUrl(URL_UNDER_TEST, { rungs: long.rungs, timeoutMs: 500_000 });
+  assert.ok((long.given.curl?.timeoutMs ?? 0) <= 150_000 && (long.given.curl?.timeoutMs ?? 0) > 149_000);
+});
+
+test('Scrapling is skipped when under 75 s remains', async () => {
+  const { rungs, calls } = fakeRungs({ curl: { status: 403 } });
+  const result = await fetchUrl(URL_UNDER_TEST, { rungs, deadlineMs: 74_000 });
+  assert.deepEqual(calls, ['curl']);
+  assert.equal(result.status, 403);
+  assert.match(result.notes.join('\n'), /Scrapling skipped/);
+});
+
+test('Scrapling is given a timeout that leaves room to start the browser', async () => {
+  const script = `require('node:fs').writeFileSync(process.argv[5], process.argv[8]);`;
+  await withFakeScrapling(script, async () => {
+    const raw = await fetchWithScrapling(URL_UNDER_TEST, { timeoutMs: 120_000, deadlineAt: Date.now() + 80_000 });
+    const given = Number(await readFile(raw.bodyPath, 'utf8'));
+    await rm(raw.bodyPath);
+    assert.ok(given > 60_000 && given <= 65_000, String(given));
+  });
+});
+
+test('Scrapling does not wait for a browser it would have no time to use', async () => {
+  let release = (): void => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const busy = [1, 2].map(() => withBrowserSlot(() => held));
+  try {
+    await assert.rejects(
+      fetchWithScrapling(URL_UNDER_TEST, { timeoutMs: 5_000, deadlineAt: Date.now() + 75_050 }),
+      /no browser free/,
+    );
+  } finally {
+    release();
+    await Promise.all(busy);
+  }
+});
+
+const THIN = '<html><body><p>app</p></body></html>';
+
+test('no Chrome render for a thin page that came from Scrapling', async () => {
+  const { rungs, calls } = fakeRungs({ curl: { status: 403 }, scrapling: { body: THIN }, chrome: {} });
+  await fetchUrl(URL_UNDER_TEST, { rungs });
+  assert.deepEqual(calls, ['curl', 'scrapling']);
+});
+
+test('no Chrome render when under 20 s remains', async () => {
+  const { rungs, calls } = fakeRungs({ curl: { body: THIN }, chrome: {} });
+  const result = await fetchUrl(URL_UNDER_TEST, { rungs, deadlineMs: 19_000 });
+  assert.deepEqual(calls, ['curl']);
+  assert.match(result.notes.join('\n'), /Chrome skipped/);
+});
+
+test('no rung starts after the deadline', async () => {
+  const { rungs, calls } = fakeRungs({ curl: { delayMs: 50, fail: 'slow' }, wget: {} });
+  await assert.rejects(fetchUrl(URL_UNDER_TEST, { rungs, deadlineMs: 20 }), /time limit/);
+  assert.deepEqual(calls, ['curl']);
+});
+
+test('withBrowserSlot gives up waiting and keeps its count', async () => {
+  let release = (): void => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const busy = [1, 2].map(() => withBrowserSlot(() => held));
+  let ran = false;
+  await assert.rejects(
+    withBrowserSlot(async () => {
+      ran = true;
+    }, 30),
+    /no browser free/,
+  );
+  release();
+  await Promise.all(busy);
+  assert.equal(ran, false);
+  // Both slots are free again, so neither of these has to wait.
+  await Promise.all([1, 2].map(() => withBrowserSlot(async () => {}, 0)));
+});
+
+test('fetch bodies are cached apart from the API cache', () => {
+  assert.equal(cacheDir(), join(base, 'fetch'));
+  const saved = process.env['RESEARCH_MCP_CACHE_DIR'];
+  delete process.env['RESEARCH_MCP_CACHE_DIR'];
+  assert.equal(cacheDir(), join(tmpdir(), 'research-mcp', 'fetch'));
+  process.env['RESEARCH_MCP_CACHE_DIR'] = saved;
+});
+
+for (const file of ['paper.pdf', 'data.bin']) {
+  test(`server extract-from-pdf deletes the downloaded ${file}`, async () => {
+    process.env['RESEARCH_MCP_PROXY'] = proxyUrl;
+    for (const name of await readdir(cache)) await rm(join(cache, name), { force: true });
+    const client = await connect('server');
+    try {
+      await client.callTool({ name: 'extract-from-pdf', arguments: { source: `http://nonexistent.invalid/${file}` } });
+      assert.equal(proxied.length, 1);
+      assert.deepEqual(await readdir(cache), []);
+    } finally {
+      await client.close();
+    }
+  });
+}
+
+test('local extract-from-pdf never deletes the file it was given', async () => {
+  const path = join(base, 'mine.pdf');
+  await writeFile(path, '%PDF-1.4\n');
+  const client = await connect('local');
+  try {
+    await client.callTool({ name: 'extract-from-pdf', arguments: { source: path } });
+    assert.ok((await stat(path)).isFile());
+  } finally {
+    await client.close();
+  }
+});
+
+test('the server tools claim no user access and never report where a file was saved', async () => {
+  process.env['RESEARCH_MCP_PROXY'] = proxyUrl;
+  const client = await connect('server');
   try {
     const { tools } = await client.listTools();
     for (const name of ['fetch-url', 'extract-from-pdf']) {
