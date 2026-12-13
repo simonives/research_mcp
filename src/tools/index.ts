@@ -1,5 +1,6 @@
 /**
- * Tools barrel — registers all tools with the McpServer instance.
+ * Tools barrel — registers each profile's tools with the McpServer instance.
+ * extract-from-pdf is in both profiles and behaves differently in each.
  */
 
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -33,23 +34,17 @@ import {
   registerVaultWriteNoteTool,
 } from './vault.js';
 
-export function registerTools(server: McpServer): void {
+/** Tools for the network-hosted server: nothing that touches the user's machine. */
+export function registerServerTools(server: McpServer): void {
   // Retrieval & literature
   registerFetchUrlTool(server);
   registerWebSearchTool(server);
   registerSearchLiteratureTool(server);
   registerFetchPaperTool(server);
-  registerExtractFromPdfTool(server);
+  registerExtractFromPdfTool(server, 'server');
   registerCitationGraphTool(server);
   registerAuthorProfileTool(server);
   registerExportBibliographyTool(server);
-
-  // Local integrations (Zotero library, Obsidian vault)
-  registerZoteroSearchTool(server);
-  registerZoteroSaveTool(server);
-  registerVaultSearchTool(server);
-  registerVaultReadTool(server);
-  registerVaultWriteNoteTool(server);
 
   // Research craft — in lifecycle order
   registerScopeQuestionTool(server);
@@ -68,4 +63,14 @@ export function registerTools(server: McpServer): void {
   registerPeopleAnalyticsPresetTool(server);
   registerWorkforceSurveyTemplateTool(server);
   registerGovernanceCheckTool(server);
+}
+
+/** Tools that need the user's machine: Zotero library, Obsidian vault, local PDFs. */
+export function registerLocalTools(server: McpServer): void {
+  registerZoteroSearchTool(server);
+  registerZoteroSaveTool(server);
+  registerVaultSearchTool(server);
+  registerVaultReadTool(server);
+  registerVaultWriteNoteTool(server);
+  registerExtractFromPdfTool(server, 'local');
 }

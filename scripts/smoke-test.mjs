@@ -2,8 +2,8 @@
 /**
  * Smoke / regression harness for research_mcp.
  *
- * Spawns the built server over stdio, exercises the MCP protocol, and asserts
- * each tool's contract. Offline (deterministic, no network) cases always run;
+ * Spawns the built server over stdio once per profile, exercises the MCP
+ * protocol, and asserts each tool's contract. Offline (deterministic, no network) cases always run;
  * networked cases run only with `--online`.
  *
  *   node scripts/smoke-test.mjs           # offline suite (CI-safe)
@@ -18,8 +18,11 @@ import { fileURLToPath } from 'node:url';
 const SERVER = fileURLToPath(new URL('../dist/index.js', import.meta.url));
 const ONLINE = process.argv.includes('--online');
 
-function rpcClient() {
-  const child = spawn('node', [SERVER], { stdio: ['pipe', 'pipe', 'ignore'] });
+function rpcClient(profile) {
+  const child = spawn(process.execPath, [SERVER], {
+    stdio: ['pipe', 'pipe', 'ignore'],
+    env: { ...process.env, RESEARCH_MCP_PROFILE: profile },
+  });
   const pending = new Map();
   let buffer = '';
   let id = 0;
@@ -110,17 +113,10 @@ const ONLINE_CASES = [
   ['export-bibliography', { identifiers: ['10.7717/peerj.4375'], format: 'bibtex' }, (r) => /@\w+\{/.test(r.text)],
 ];
 
-// Prompt args by name (all prompts must return messages).
-const PROMPT_ARGS = {
-  'study-design-sprint': { idea: 'do four-day weeks reduce burnout' },
-  'systematic-review': { question: 'does remote work affect productivity' },
-  'evidence-brief': { question: 'should we pilot a four-day week', audience: 'hrlt' },
-  'peer-review-pass': { manuscript: 'We ran an RCT of a 4-day week on burnout in 200 staff.' },
-};
+const LOCAL_TOOLS = ['extract-from-pdf', 'vault-read', 'vault-search', 'vault-write-note', 'zotero-save', 'zotero-search'];
 
-async function main() {
-  const client = rpcClient();
-
+async function connect(profile) {
+  const client = rpcClient(profile);
   const init = await client.send('initialize', {
     protocolVersion: '2024-11-05',
     capabilities: {},
@@ -128,13 +124,18 @@ async function main() {
   });
   client.notify('notifications/initialized', {});
   check('initialize', init.result?.serverInfo?.name === 'research-mcp-server');
-
   const tools = (await client.send('tools/list')).result.tools;
-  check('tools/list ≥ 27', tools.length >= 27, `(got ${tools.length})`);
+  return { client, capabilities: init.result?.capabilities ?? {}, tools };
+}
+
+async function serverProfile() {
+  console.log('\nserver profile');
+  const { client, capabilities, tools } = await connect('server');
+  check('tools/list = 22', tools.length === 22, `(got ${tools.length})`);
+  check('no vault or zotero tools', !tools.some((t) => /^(vault|zotero)-/.test(t.name)));
+  check('no prompts capability', capabilities.prompts === undefined);
   const resources = (await client.send('resources/list')).result.resources;
   check('resources/list = 11', resources.length === 11, `(got ${resources.length})`);
-  const prompts = (await client.send('prompts/list')).result.prompts;
-  check('prompts/list = 4', prompts.length === 4, `(got ${prompts.length})`);
 
   console.log('\nResources (read + parse JSON):');
   for (const res of resources) {
@@ -147,14 +148,6 @@ async function main() {
       ok = false;
     }
     check(res.uri, ok, '(unreadable or invalid JSON)');
-  }
-
-  console.log('\nWorkflow prompts (get + messages):');
-  for (const p of prompts) {
-    const args = PROMPT_ARGS[p.name] ?? {};
-    const got = (await client.send('prompts/get', { name: p.name, arguments: args })).result;
-    const text = got?.messages?.[0]?.content?.text ?? '';
-    check(p.name, got?.messages?.length >= 1 && text.length > 50, '(no messages)');
   }
 
   console.log('\nOffline tools:');
@@ -178,6 +171,23 @@ async function main() {
   }
 
   client.close();
+}
+
+async function localProfile() {
+  console.log('\nlocal profile');
+  const { client, capabilities, tools } = await connect('local');
+  const names = tools.map((t) => t.name).sort();
+  check('tools/list = 6 local tools', names.join() === LOCAL_TOOLS.join(), `(got ${names.join()})`);
+  check('no resources capability', capabilities.resources === undefined);
+  check('no prompts capability', capabilities.prompts === undefined);
+  const r = await callText(client, 'extract-from-pdf', { source: 'https://example.com/a.pdf' });
+  check('extract-from-pdf refuses a URL', r.isError && /server/.test(r.text));
+  client.close();
+}
+
+async function main() {
+  await serverProfile();
+  await localProfile();
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 }

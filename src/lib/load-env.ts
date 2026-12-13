@@ -7,7 +7,8 @@
  * Imported purely for its side effect, and it MUST be the first import in
  * index.ts so the values are present before any other module reads
  * process.env at load time. Existing environment variables take precedence —
- * shell / MCP-config env always wins over the file.
+ * shell / MCP-config env always wins over the file. The server profile reads no
+ * file at all.
  */
 
 import { readFileSync } from 'node:fs';
@@ -35,6 +36,9 @@ function parseEnv(content: string): Record<string, string> {
 }
 
 function loadEnv(): void {
+  // The network-hosted server takes its configuration from the environment only.
+  if (process.env['RESEARCH_MCP_PROFILE'] === 'server') return;
+
   const here = dirname(fileURLToPath(import.meta.url));
   // here is <root>/dist/lib (built) or <root>/src/lib (tsx) → project root is two up.
   const candidates = [join(resolve(here, '..', '..'), '.env'), join(process.cwd(), '.env')];

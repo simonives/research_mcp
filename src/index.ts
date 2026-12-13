@@ -1,8 +1,8 @@
 /**
  * research_mcp — Entry Point
  *
- * Initialises the McpServer, registers all tools, resources, and prompts,
- * then connects via StdioServerTransport.
+ * Builds the McpServer for the profile named by RESEARCH_MCP_PROFILE and
+ * connects it via StdioServerTransport.
  *
  * IMPORTANT: Nothing may write to stdout. The stdio transport uses stdout
  * exclusively for JSON-RPC communication. All diagnostic output must go to
@@ -11,42 +11,15 @@
 
 // MUST be first: populates process.env from .env before other modules load.
 import './lib/load-env.js';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { logger } from './logger.js';
-import { registerTools } from './tools/index.js';
-import { registerResources } from './resources/index.js';
-import { registerPrompts } from './prompts/index.js';
-
-const SERVER_NAME = 'research-mcp-server';
-const SERVER_VERSION = '0.1.0';
+import { createServer, parseProfile, SERVER_NAME, SERVER_VERSION } from './server.js';
 
 async function main(): Promise<void> {
-  logger.info(`Starting ${SERVER_NAME} v${SERVER_VERSION}`);
+  const profile = parseProfile(process.env['RESEARCH_MCP_PROFILE']);
+  logger.info(`Starting ${SERVER_NAME} v${SERVER_VERSION} (${profile} profile)`);
 
-  const server = new McpServer(
-    {
-      name: SERVER_NAME,
-      version: SERVER_VERSION,
-    },
-    {
-      capabilities: {
-        tools: {},
-        resources: {},
-        prompts: {},
-      },
-    },
-  );
-
-  registerTools(server);
-  logger.info('Tools registered');
-
-  registerResources(server);
-  logger.info('Resources registered');
-
-  registerPrompts(server);
-  logger.info('Prompts registered');
-
+  const server = createServer(profile);
   const transport = new StdioServerTransport();
   await server.connect(transport);
   logger.info('Server connected via stdio transport');
