@@ -107,3 +107,25 @@ for (const [profile, reads] of [['server', 0], ['local', 1]] as const) {
     }
   });
 }
+
+test('load-env never takes RESEARCH_MCP_PROFILE from .env', async () => {
+  const realRead = fs.readFileSync;
+  mock.method(fs, 'readFileSync', ((path: fs.PathOrFileDescriptor, options?: BufferEncoding) => {
+    if (!String(path).endsWith('.env')) return realRead(path, options);
+    return 'RESEARCH_MCP_PROFILE=server\nPROFILE_TEST_MARKER=1\n';
+  }) as typeof fs.readFileSync);
+  syncBuiltinESMExports();
+  delete process.env['RESEARCH_MCP_PROFILE'];
+  delete process.env['PROFILE_TEST_MARKER'];
+  try {
+    await import(`${pathToFileURL('src/lib/load-env.ts').href}?profile-key`);
+    assert.equal(process.env['PROFILE_TEST_MARKER'], '1');
+    assert.equal(process.env['RESEARCH_MCP_PROFILE'], undefined);
+    assert.throws(() => parseProfile(process.env['RESEARCH_MCP_PROFILE']), /RESEARCH_MCP_PROFILE/);
+  } finally {
+    mock.restoreAll();
+    syncBuiltinESMExports();
+    delete process.env['RESEARCH_MCP_PROFILE'];
+    delete process.env['PROFILE_TEST_MARKER'];
+  }
+});

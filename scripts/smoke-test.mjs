@@ -2,8 +2,8 @@
 /**
  * Smoke / regression harness for research_mcp.
  *
- * Spawns the built server over stdio once per profile, exercises the MCP
- * protocol, and asserts each tool's contract. Offline (deterministic, no network) cases always run;
+ * Spawns the built server once per profile (server over HTTP on loopback with a
+ * throwaway key, local over stdio), exercises the MCP protocol, and asserts each tool's contract. Offline (deterministic, no network) cases always run;
  * networked cases run only with `--online`.
  *
  *   node scripts/smoke-test.mjs           # offline suite (CI-safe)
@@ -13,12 +13,13 @@
  */
 
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const SERVER = fileURLToPath(new URL('../dist/index.js', import.meta.url));
 const ONLINE = process.argv.includes('--online');
 
-function rpcClient(profile) {
+function stdioClient(profile) {
   const child = spawn(process.execPath, [SERVER], {
     stdio: ['pipe', 'pipe', 'ignore'],
     env: { ...process.env, RESEARCH_MCP_PROFILE: profile },
@@ -60,6 +61,69 @@ function rpcClient(profile) {
     },
     close() {
       child.stdin.end();
+      child.kill();
+    },
+  };
+}
+
+// Starts the server profile on a free loopback port and talks to it over HTTP.
+async function httpClient() {
+  const apiKey = randomBytes(24).toString('hex');
+  const child = spawn(process.execPath, [SERVER], {
+    stdio: ['ignore', 'ignore', 'pipe'],
+    env: {
+      ...process.env,
+      RESEARCH_MCP_PROFILE: 'server',
+      RESEARCH_MCP_API_KEY: apiKey,
+      RESEARCH_MCP_HOST: '127.0.0.1',
+      RESEARCH_MCP_PORT: '0',
+    },
+  });
+  let stderr = '';
+  const port = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`server did not start: ${stderr}`)), 15000);
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk.toString();
+      const match = /listening for HTTP on 127\.0\.0\.1:(\d+)/.exec(stderr);
+      if (!match) return;
+      clearTimeout(timer);
+      resolve(Number(match[1]));
+    });
+    child.once('exit', (code) => reject(new Error(`server exited ${code}: ${stderr}`)));
+  });
+  let id = 0;
+
+  async function post(message) {
+    const res = await fetch(`http://127.0.0.1:${port}/mcp`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        'x-api-key': apiKey,
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', ...message }),
+    });
+    const text = await res.text();
+    if (!res.ok) throw new Error(`HTTP ${res.status}: ${text}`);
+    return text;
+  }
+
+  return {
+    async send(method, params) {
+      const myId = ++id;
+      const text = await post({ id: myId, method, params });
+      // The reply arrives as server-sent events, one JSON-RPC message per data line.
+      for (const line of text.split('\n')) {
+        if (!line.startsWith('data: ')) continue;
+        const msg = JSON.parse(line.slice(6));
+        if (msg.id === myId) return msg;
+      }
+      throw new Error(`no reply to ${method}`);
+    },
+    async notify(method, params) {
+      await post({ method, params });
+    },
+    close() {
       child.kill();
     },
   };
@@ -116,13 +180,13 @@ const ONLINE_CASES = [
 const LOCAL_TOOLS = ['extract-from-pdf', 'vault-read', 'vault-search', 'vault-write-note', 'zotero-save', 'zotero-search'];
 
 async function connect(profile) {
-  const client = rpcClient(profile);
+  const client = profile === 'server' ? await httpClient() : stdioClient(profile);
   const init = await client.send('initialize', {
     protocolVersion: '2024-11-05',
     capabilities: {},
     clientInfo: { name: 'smoke', version: '0' },
   });
-  client.notify('notifications/initialized', {});
+  await client.notify('notifications/initialized', {});
   check('initialize', init.result?.serverInfo?.name === 'research-mcp-server');
   const tools = (await client.send('tools/list')).result.tools;
   return { client, capabilities: init.result?.capabilities ?? {}, tools };

@@ -8,7 +8,8 @@
  * index.ts so the values are present before any other module reads
  * process.env at load time. Existing environment variables take precedence —
  * shell / MCP-config env always wins over the file. The server profile reads no
- * file at all.
+ * file at all, and RESEARCH_MCP_PROFILE is never taken from one, so a missing
+ * profile fails at startup.
  */
 
 import { readFileSync } from 'node:fs';
@@ -51,6 +52,7 @@ function loadEnv(): void {
       continue; // file absent here; try the next candidate
     }
     for (const [key, value] of Object.entries(parseEnv(content))) {
+      if (key === 'RESEARCH_MCP_PROFILE') continue;
       if (process.env[key] === undefined) process.env[key] = value;
     }
     return; // first file found wins
