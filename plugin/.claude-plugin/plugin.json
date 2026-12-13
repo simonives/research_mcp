@@ -1,0 +1,10 @@
+{
+  "name": "research",
+  "version": "0.1.0",
+  "description": "Research workflows and retrieval guidance for the research_mcp server, with the official Scrapling and Playwright CLI skills.",
+  "author": {
+    "name": "Simon Ives"
+  },
+  "repository": "https://github.com/simonives/research_mcp",
+  "license": "MIT"
+}

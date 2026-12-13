@@ -1,0 +1,4 @@
+repository: https://github.com/microsoft/playwright-cli
+path: skills/playwright-cli
+commit: 9d4d8e9a9070b2cb3438e64477b2f2674f52bce0
+changes: allowed-tools removed from the SKILL.md frontmatter

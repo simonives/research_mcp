@@ -29,7 +29,7 @@ How evidence is aggregated and reported. These are largely consensus standards a
 5. **Cochrane Handbook for Systematic Reviews of Interventions** — Higgins et al. *Primary authority on systematic review conduct and risk-of-bias assessment.*
 6. **PRISMA 2020** — Page et al. *Reporting standard for systematic reviews and meta-analyses.*
 7. **GRADE** — Guyatt et al. *Authority on rating certainty of a body of evidence.*
-8. **CONSORT / STROBE / COREQ / AGREE II / TRIPOD** — design-specific reporting checklists (trials / observational / qualitative / guidelines / prediction models).
+8. **CONSORT 2025 / STROBE / COREQ / AGREE II / TRIPOD+AI** — design-specific reporting checklists (trials / observational / qualitative / guidelines / prediction models).
 9. **An Introduction to Systematic Reviews** — Gough, Oliver & Thomas. *Authority on configurative vs. aggregative synthesis.*
 
 ### Tier 3 — Measurement & Methods (Domain-Specific)

@@ -3,7 +3,7 @@
  */
 
 /** Which retrieval strategy successfully returned content. */
-export type RetrievalMethod = 'curl' | 'wget' | 'chrome';
+export type RetrievalMethod = 'curl' | 'wget' | 'scrapling' | 'chrome';
 
 /** The kind of content that was retrieved, after sniffing. */
 export type ContentKind = 'html' | 'markdown' | 'text' | 'json' | 'pdf' | 'binary';

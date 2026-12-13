@@ -1,0 +1,9 @@
+# Send only what the image is built from, so local settings, secrets, node_modules,
+# dist and .git never reach the build.
+*
+!package.json
+!package-lock.json
+!tsconfig.json
+!src
+**/.env
+**/.env.*

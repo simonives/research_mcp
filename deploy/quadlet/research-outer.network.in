@@ -1,0 +1,6 @@
+# The gateway's way out. Attach nothing else to this network.
+[Unit]
+Description=Research MCP outer network (gateway only)
+
+[Network]
+NetworkName=research-outer

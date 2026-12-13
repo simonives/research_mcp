@@ -1,0 +1,46 @@
+# The gateway: a filtering proxy (the server's only way out) and a TCP forwarder
+# (the only way in). Only the forwarder's port is published.
+#
+# Proxy trust is by network position. The proxy takes no credentials; it listens on
+# the gateway's internal address alone.
+#
+# Every EGRESS_ALLOW_HOSTS entry may be reached on ANY port, and skips both the
+# private-address check and EGRESS_DENY_CIDRS. List only services you run.
+[Unit]
+Description=Research MCP egress gateway
+# The user manager cannot order on a system unit, so this line has no effect in a
+# rootless install. Until the Tailscale address exists, publishing the port fails
+# and the restart settings below try again.
+After=tailscaled.service
+Wants=tailscaled.service
+StartLimitIntervalSec=0
+
+[Container]
+ContainerName=research-gateway
+Image=localhost/research-mcp:latest
+Exec=node dist/gateway/main.js
+# The outer network comes first: it carries the default route and the published port.
+Network=research-outer.network
+Network=research-internal.network:ip=10.89.40.2
+PublishPort=@TAILNET_IP@:@PORT@:8080
+Environment=GATEWAY_PROXY_HOST=10.89.40.2
+Environment=GATEWAY_PROXY_PORT=3128
+Environment=GATEWAY_LISTEN_PORT=8080
+Environment=GATEWAY_TARGET=research:8080
+Environment=EGRESS_ALLOW_HOSTS=@EGRESS_ALLOW_HOSTS@
+# The host's own public addresses, filled in by install.sh.
+Environment=EGRESS_DENY_CIDRS=@EGRESS_DENY_CIDRS@
+# A slow name lookup holds a libuv thread until it gives up.
+Environment=UV_THREADPOOL_SIZE=64
+ReadOnly=true
+Tmpfs=/tmp:rw,size=1G,mode=1777
+DropCapability=all
+NoNewPrivileges=true
+PodmanArgs=--memory=2g --pids-limit=512
+
+[Service]
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

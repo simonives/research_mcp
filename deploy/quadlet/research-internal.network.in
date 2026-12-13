@@ -1,0 +1,9 @@
+# The server's only network. Internal: it has no route out, so the gateway is the
+# one way in or out. The subnet is fixed so that the gateway has a known address.
+[Unit]
+Description=Research MCP internal network
+
+[Network]
+NetworkName=research-internal
+Internal=true
+Subnet=10.89.40.0/24

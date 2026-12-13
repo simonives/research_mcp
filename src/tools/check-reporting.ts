@@ -2,7 +2,7 @@
  * Tool: check-reporting
  *
  * Validates a manuscript or draft against the correct reporting standard
- * (PRISMA / CONSORT / STROBE / COREQ / TRIPOD / AGREE), selected from the
+ * (PRISMA / PRISMA-ScR / CONSORT / STROBE / COREQ / TRIPOD+AI / AGREE), selected from the
  * study design, and returns an itemised pass/gap report scaffold.
  *
  * Grounded in: the EQUATOR reporting checklists (Tier 2).
@@ -19,6 +19,7 @@ import {
 const STUDY_TYPES = [
   'unknown',
   'systematic-review',
+  'scoping-review',
   'rct',
   'cohort',
   'case-control',
@@ -65,7 +66,7 @@ export function registerCheckReportingTool(server: McpServer): void {
     {
       title: 'Check Reporting Standard',
       description:
-        'Validate a manuscript or draft against the right reporting checklist (PRISMA, CONSORT, STROBE, COREQ, TRIPOD, or AGREE II), selected from the study design. Returns an itemised pass/gap report — each required item marked Reported / Partial / Not reported / N/A with its location and the gap to fix — plus a summary of the critical omissions. Use before submission or as part of peer review.',
+        'Validate a manuscript or draft against the right reporting checklist (PRISMA, PRISMA-ScR, CONSORT, STROBE, COREQ, TRIPOD+AI, or AGREE II), selected from the study design. Returns an itemised pass/gap report — each required item marked Reported / Partial / Not reported / N/A with its location and the gap to fix — plus a summary of the critical omissions. Use before submission or as part of peer review.',
       inputSchema,
       annotations: {
         title: 'Check Reporting Standard',

@@ -1,0 +1,50 @@
+# One image, two commands:
+#   node dist/index.js          the research server (default)
+#   node dist/gateway/main.js   the egress gateway
+# Build from the repository root: podman build -f deploy/Containerfile .
+# Debian trixie is required: the server needs curl 8.4 or later.
+
+FROM docker.io/library/node:24-trixie-slim AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY tsconfig.json ./
+COPY src ./src
+RUN npm run build
+
+FROM docker.io/library/node:24-trixie-slim
+
+# Both Playwright installs (Node and Scrapling's Python) share one browser folder,
+# and neither may remove the other's builds.
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright \
+    PLAYWRIGHT_SKIP_BROWSER_GC=1
+
+# tini is PID 1, so that browser processes which are killed get reaped.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl wget tini python3 python3-venv \
+ && rm -rf /var/lib/apt/lists/*
+
+# Scrapling in its own environment. patchright is the browser driver its stealth
+# fetch uses; installing its build is a no-op when it matches Playwright's.
+RUN python3 -m venv /opt/scrapling \
+ && /opt/scrapling/bin/pip install --no-cache-dir 'scrapling[all]==0.5.3' \
+ && /opt/scrapling/bin/scrapling install \
+ && /opt/scrapling/bin/python -m patchright install chromium \
+ && ln -s /opt/scrapling/bin/scrapling /usr/local/bin/scrapling \
+ && scrapling --version \
+ && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev \
+ && npx --no-install playwright install --with-deps chromium \
+ && npm cache clean --force \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=build /app/dist ./dist
+
+# The root filesystem is read-only at run time; browsers need a writable HOME.
+ENV HOME=/tmp \
+    NODE_ENV=production
+USER node
+ENTRYPOINT ["/usr/bin/tini", "--"]
+CMD ["node", "dist/index.js"]

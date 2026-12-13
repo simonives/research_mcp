@@ -2,9 +2,8 @@
  * Guarded local-tool bridge.
  *
  * This is the ONLY place the server invokes external binaries. It exists so
- * research_mcp can retrieve and process web content using the tools already
- * installed on the user's machine — reproducing the user's own access — while
- * keeping a tight security boundary:
+ * research_mcp can retrieve web content with the retrieval tools installed
+ * alongside it, while keeping a tight security boundary:
  *
  *   - Allowlist of binaries only (no arbitrary commands).
  *   - Arguments are passed as an array to execFile (NO shell, so no string
@@ -14,14 +13,14 @@
  * Never widen the allowlist without a security review (see CONTRIBUTING.md).
  */
 
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { logger } from '../logger.js';
 
 const execFileAsync = promisify(execFile);
 
 /** Binaries this server is permitted to invoke. */
-export const ALLOWED_BINARIES = ['curl', 'wget', 'git', 'rg'] as const;
+export const ALLOWED_BINARIES = ['curl', 'wget', 'scrapling'] as const;
 export type AllowedBinary = (typeof ALLOWED_BINARIES)[number];
 
 export interface RunOptions {
@@ -31,6 +30,10 @@ export interface RunOptions {
   maxBuffer?: number;
   /** Treat a non-zero exit code as success (some tools, e.g. wget, exit non-zero on HTTP errors but still write useful output). */
   allowNonZeroExit?: boolean;
+  /** For a binary that starts processes of its own: run it in its own process group and SIGKILL the whole group. */
+  killGroup?: boolean;
+  /** Stop the process early; the call then throws, whatever allowNonZeroExit says. */
+  signal?: AbortSignal;
 }
 
 export interface RunResult {
@@ -43,8 +46,90 @@ export interface RunResult {
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_BUFFER = 32 * 1024 * 1024;
 
+/**
+ * Prepended to every curl call: ignore rc files (-q must come first), http(s)
+ * only including after redirects, and no glob expansion (it would turn `{a,b}`
+ * in a checked URL into other hosts).
+ */
+const CURL_GUARD_ARGS = ['-q', '--proto', '=http,https', '--proto-redir', '=http,https', '--globoff'];
+
 function isAllowed(binary: string): binary is AllowedBinary {
   return (ALLOWED_BINARIES as readonly string[]).includes(binary);
+}
+
+interface Output {
+  stdout: string;
+  stderr: string;
+}
+
+/**
+ * execFile, but the child leads its own process group and the group is killed:
+ * on timeout, abort or too much output, and again when the child exits, so that
+ * nothing it started is left running. Errors have the shape execFile's have.
+ */
+function execGroup(
+  binary: AllowedBinary,
+  args: string[],
+  limits: { timeoutMs: number; maxBuffer: number; signal?: AbortSignal },
+): Promise<Output> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(binary, args, { detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const chunks: Record<keyof Output, Buffer[]> = { stdout: [], stderr: [] };
+    let size = 0;
+    let killed = false;
+    let overflow = false;
+    let spawnError: Error | undefined;
+
+    const killGroup = (): void => {
+      if (child.pid === undefined) return;
+      try {
+        process.kill(-child.pid, 'SIGKILL');
+      } catch {
+        // The group has already gone.
+      }
+    };
+    const stop = (isOverflow = false): void => {
+      if (isOverflow) overflow = true;
+      else killed = true;
+      killGroup();
+      // Anything that left the group must not keep the pipes, and so this call, open.
+      child.stdout.destroy();
+      child.stderr.destroy();
+    };
+
+    const timer = setTimeout(() => stop(), limits.timeoutMs);
+    const onAbort = (): void => stop();
+    limits.signal?.addEventListener('abort', onAbort);
+    if (limits.signal?.aborted) stop();
+
+    for (const name of ['stdout', 'stderr'] as const) {
+      child[name].on('data', (chunk: Buffer) => {
+        size += chunk.length;
+        if (size > limits.maxBuffer) stop(true);
+        else chunks[name].push(chunk);
+      });
+    }
+    child.on('error', (error) => (spawnError = error));
+    child.on('exit', killGroup);
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      limits.signal?.removeEventListener('abort', onAbort);
+      const output: Output = {
+        stdout: Buffer.concat(chunks.stdout).toString('utf8'),
+        stderr: Buffer.concat(chunks.stderr).toString('utf8'),
+      };
+      if (spawnError) reject(spawnError);
+      else if (overflow) {
+        reject(
+          Object.assign(new Error(`${binary} maxBuffer length exceeded`), output, {
+            code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER',
+            killed: false,
+          }),
+        );
+      } else if (code === 0 && !killed) resolve(output);
+      else reject(Object.assign(new Error(`${binary} exited with ${String(code)}`), output, { code, killed }));
+    });
+  });
 }
 
 /**
@@ -65,17 +150,25 @@ export async function run(
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const maxBuffer = options.maxBuffer ?? DEFAULT_MAX_BUFFER;
 
-  logger.debug('shell.run', { binary, args });
+  const argv = binary === 'curl' ? [...CURL_GUARD_ARGS, ...args] : args;
+  // A proxy URL may carry a password; keep it out of the log.
+  logger.debug('shell.run', { binary, args: argv.map((a) => a.replace(/\/\/[^/@\s]+@/, '//***@')) });
 
+  const { killGroup, signal } = options;
   try {
-    const { stdout, stderr } = await execFileAsync(binary, args, {
-      timeout: timeoutMs,
-      maxBuffer,
-      windowsHide: true,
-      encoding: 'utf8',
-    });
+    const { stdout, stderr } = killGroup
+      ? await execGroup(binary, argv, { timeoutMs, maxBuffer, ...(signal ? { signal } : {}) })
+      : await execFileAsync(binary, argv, {
+          timeout: timeoutMs,
+          maxBuffer,
+          windowsHide: true,
+          encoding: 'utf8',
+          ...(signal ? { signal } : {}),
+        });
     return { stdout, stderr, code: 0 };
   } catch (error: unknown) {
+    if (signal?.aborted) throw new Error(`'${binary}' was aborted`);
+
     const err = error as NodeJS.ErrnoException & {
       stdout?: string;
       stderr?: string;
@@ -86,6 +179,10 @@ export async function run(
     // Timeout / killed process.
     if (err.killed) {
       throw new Error(`'${binary}' timed out after ${timeoutMs}ms`);
+    }
+
+    if (err.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
+      throw new Error(`'${binary}' output exceeded the ${maxBuffer} byte buffer limit`);
     }
 
     const exitCode = typeof err.code === 'number' ? err.code : null;

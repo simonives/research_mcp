@@ -17,6 +17,7 @@ import { DESIGN_TO_STANDARD, REPORTING_STANDARDS } from '../lib/data/reporting-s
 const STUDY_TYPES = [
   'unknown',
   'systematic-review',
+  'scoping-review',
   'rct',
   'cohort',
   'case-control',

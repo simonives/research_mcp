@@ -20,7 +20,7 @@ const DEFAULT_TTL_MS = 24 * 60 * 60 * 1000; // 24h
 
 /**
  * Optional contact for scholarly API "polite pools" (better rate limits).
- * Deferred by default (repo is private); set RESEARCH_MCP_CONTACT to enable.
+ * Off by default, so no address is sent unless set in RESEARCH_MCP_CONTACT.
  */
 const CONTACT = process.env['RESEARCH_MCP_CONTACT'];
 
