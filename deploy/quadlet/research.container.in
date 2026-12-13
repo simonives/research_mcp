@@ -1,0 +1,39 @@
+# The research server. Its only network is internal and it publishes no port:
+# requests arrive through the gateway's forwarder, and everything it fetches
+# leaves through the gateway's proxy.
+#
+# Proxy trust is by network position. The proxy takes no credentials: whatever can
+# reach its address on the internal network may use it, so attach nothing else to
+# that network.
+[Unit]
+Description=Research MCP server
+Wants=research-gateway.service
+After=research-gateway.service
+
+[Container]
+ContainerName=research
+Image=localhost/research-mcp:latest
+Network=research-internal.network:ip=10.89.40.3
+# The API key and optional service keys. Settings below take precedence over it.
+EnvironmentFile=@ENV_FILE@
+Environment=RESEARCH_MCP_PROFILE=server
+Environment=RESEARCH_MCP_HOST=0.0.0.0
+Environment=RESEARCH_MCP_PORT=8080
+Environment=RESEARCH_MCP_CACHE_DIR=/tmp/research
+Environment=RESEARCH_MCP_PROXY=http://research-gateway:3128
+# Node's own fetch (scholarly APIs, web search) ignores proxy variables without this.
+Environment=NODE_USE_ENV_PROXY=1
+Environment=HTTP_PROXY=http://research-gateway:3128
+Environment=HTTPS_PROXY=http://research-gateway:3128
+ReadOnly=true
+Tmpfs=/tmp:rw,size=1G,mode=1777
+DropCapability=all
+NoNewPrivileges=true
+PodmanArgs=--memory=2g --pids-limit=512
+
+[Service]
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
