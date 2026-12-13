@@ -235,3 +235,39 @@ test('a rejected request with an unfinished body has its socket closed', { timeo
   assert.match(received, /^HTTP\/1\.1 401/);
   assert.equal(outcome, 'closed');
 });
+
+test('startHttp refuses a key shorter than 32 characters', async () => {
+  await assert.rejects(startHttp({ apiKey: 'x'.repeat(31), port: 0, host: '127.0.0.1' }), /32 characters/);
+});
+
+test('slow or unfinished requests are cut off sooner than Node would', () => {
+  assert.ok(server.headersTimeout <= 10_000, `headersTimeout ${server.headersTimeout}`);
+  assert.ok(server.requestTimeout > 0 && server.requestTimeout <= 30_000, `requestTimeout ${server.requestTimeout}`);
+});
+
+test('a failed authentication is logged without the key that was sent', async () => {
+  const own = await startHttp({ apiKey, port: 0, host: '127.0.0.1' });
+  const lines: string[] = [];
+  const write = process.stderr.write.bind(process.stderr);
+  process.stderr.write = ((chunk: string | Uint8Array) => {
+    lines.push(String(chunk));
+    return true;
+  }) as typeof process.stderr.write;
+  const attempt = 'a-wrong-key-that-must-not-be-logged';
+  try {
+    const response = await fetch(`http://127.0.0.1:${(own.address() as AddressInfo).port}/mcp`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-api-key': attempt },
+      body: initialize,
+    });
+    assert.equal(response.status, 401);
+    await response.arrayBuffer();
+  } finally {
+    process.stderr.write = write;
+    own.closeAllConnections();
+    own.close();
+  }
+  const logged = lines.join('');
+  assert.match(logged, /Authentication failed/);
+  assert.ok(!logged.includes(attempt));
+});
