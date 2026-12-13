@@ -235,7 +235,7 @@ Configuration is supplied through environment variables. The `local` profile als
 | `RESEARCH_MCP_CACHE_DIR` | server | Where retrieved files and API responses are cached |
 | `RESEARCH_MCP_USER_AGENT` | server | Override the browser User-Agent |
 | `RESEARCH_MCP_CONTACT` | server | Email for scholarly-API "polite pools" and the Unpaywall resolver. It is sent to those services; unset by default |
-| `RESEARCH_MCP_BRAVE_KEY` | server | Brave Search API key for `web-search` |
+| `RESEARCH_MCP_BRAVE_KEY` | server | Brave Search API key for `web-search`; if Brave hits a quota, rate limit or outage, the search falls back to DuckDuckGo and the result says so (a rejected key still fails). Calls are spaced 1.1 s apart, or set `RESEARCH_MCP_BRAVE_MIN_INTERVAL_MS` |
 | `RESEARCH_MCP_SEARXNG_URL` | server | SearXNG instance for `web-search` |
 | `RESEARCH_MCP_SEARCH_BACKEND` | server | Force the backend: `duckduckgo` (keyless, best effort), `brave` or `searxng` |
 | `RESEARCH_MCP_OBSIDIAN_VAULT` | local | Vault path for the `vault-*` tools |
