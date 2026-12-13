@@ -157,12 +157,12 @@ The supplied deployment targets a Linux host with rootless Podman (Quadlet) on a
         └───────────────────────────┘
 ```
 
-The server container has no route out except the gateway, which resolves every name itself and refuses loopback, private, link-local, carrier-grade NAT and other non-public addresses, plus the host's own public addresses. Both containers run as a non-root user with a read-only root filesystem, no capabilities, `no-new-privileges`, and memory and process limits.
+The server container has no route out except the gateway, which resolves every name itself and refuses loopback, private, link-local, carrier-grade NAT and other non-public addresses, plus the host's own public addresses. Both containers run as a non-root user with a read-only root filesystem, a `noexec` temporary folder, no capabilities, `no-new-privileges`, and memory, swap, CPU and process limits. The gateway image holds only Node and `tini`, with no browser, curl or Python, and child processes of the server (browsers, curl, wget, Scrapling) receive an allow-listed environment without its keys.
 
 On the host, from a clean clone:
 
-1. Write a secrets file outside the clone, mode 600, one `KEY=value` per line with no quotes. It must set `RESEARCH_MCP_API_KEY` to a long random value. It may also set `RESEARCH_MCP_BRAVE_KEY`, `RESEARCH_MCP_SEARXNG_URL`, `RESEARCH_MCP_SEARCH_BACKEND` and `RESEARCH_MCP_CONTACT`.
-2. Choose a free port above 1023 and install. Give the home public IPv4 address as the last argument if the host is behind NAT, since the host cannot detect it.
+1. Write a secrets file outside the clone, mode 600, one `KEY=value` per line with no quotes. It must set `RESEARCH_MCP_API_KEY` to a random value of at least 32 characters (`openssl rand -hex 32` makes one); the installer refuses a shorter key, and a file with an access control list. It may also set `RESEARCH_MCP_BRAVE_KEY`, `RESEARCH_MCP_SEARXNG_URL`, `RESEARCH_MCP_SEARCH_BACKEND` and `RESEARCH_MCP_CONTACT`.
+2. Choose a free port above 1023 and install. Give the home public IPv4 address as the last argument, since a host behind NAT cannot detect it; the installer stops without it unless `EGRESS_NO_HOME_IP=yes` says the host has a public address of its own.
    ```bash
    deploy/install.sh <tailnet-ipv4> <port> <path/to/secrets.conf> [<home-public-ipv4>]
    ```
@@ -179,7 +179,7 @@ On the host, from a clean clone:
 ### Things to know
 
 - **Proxy trust is by network position.** The proxy takes no credentials; whatever can reach it on the internal network may use it. Attach no other container to `research-internal` or `research-outer`.
-- **`EGRESS_ALLOW_HOSTS` opens more than a port.** Set it in the environment when running `install.sh` to let the server reach a service you run, such as a SearXNG instance. Each entry is reachable on **any** port and skips the private-address and refused-address checks.
+- **`EGRESS_ALLOW_HOSTS` opens more than a port.** Set it in the environment when running `install.sh` to let the server reach a service you run, such as a SearXNG instance. An entry `host` is reachable on ports 80 and 443 and `host:port` on that one port, and either skips the private-address and refused-address checks. The gateway resolves names through public resolvers (1.1.1.1 and 9.9.9.9) with no search domain, so a name that only your LAN or tailnet resolves must be given as an address.
 - **Traffic inside the tailnet is plain HTTP**, encrypted by Tailscale. The port is published on the Tailscale address only.
 - **Retrieval uses the host's connection**, so sources reachable only from your own machine or VPN are not reachable from the server.
 
@@ -250,7 +250,7 @@ The gateway (`node dist/gateway/main.js`) takes its own variables, which the uni
 |----------|---------|
 | `GATEWAY_LISTEN_PORT`, `GATEWAY_TARGET` | Inbound forwarder port and the `host:port` it forwards to. Required |
 | `GATEWAY_PROXY_PORT`, `GATEWAY_PROXY_HOST` | Proxy port (default 3128) and the address it binds. Unset binds every interface |
-| `EGRESS_ALLOW_HOSTS` | Comma-separated hosts reachable on any port, private ones included |
+| `EGRESS_ALLOW_HOSTS` | Comma-separated `host` (ports 80 and 443) or `host:port` entries, private ones included |
 | `EGRESS_DENY_CIDRS` | Comma-separated public ranges to refuse as well |
 
 > **Note on `web-search`:** keyless scraping (DuckDuckGo) is often blocked from a server address. For reliable search set `RESEARCH_MCP_BRAVE_KEY` or `RESEARCH_MCP_SEARXNG_URL`, or use the assistant's own web search for discovery and `fetch-url` to retrieve. Shadow libraries are deliberately **not** integrated; for paywalled works use Unpaywall open access or interlibrary loan.

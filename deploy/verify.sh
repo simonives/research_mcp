@@ -96,6 +96,33 @@ for name in "$server" "$gateway"; do
   fi
 done
 
+for name in "$server" "$gateway"; do
+  memory=$(podman inspect -f '{{.HostConfig.Memory}}' "$name" 2>/dev/null)
+  swap=$(podman inspect -f '{{.HostConfig.MemorySwap}}' "$name" 2>/dev/null)
+  expect "$name has no swap beyond its memory limit" "$memory" "$swap"
+  if podman exec "$name" sh -c 'cp /bin/true /tmp/exec-check && chmod +x /tmp/exec-check && /tmp/exec-check' >/dev/null 2>&1; then
+    fail "$name can run a program from /tmp"
+  else
+    pass "$name cannot run a program from /tmp"
+  fi
+done
+secret_visible=$(podman exec "$server" node --input-type=module -e "import { childEnv } from 'file:///app/dist/lib/shell.js'; console.log(Object.keys(childEnv()).some((k) => k.startsWith('RESEARCH_MCP_')))" 2>&1)
+expect "child processes do not inherit the server's keys" false "$secret_visible"
+for tool in curl wget python3 scrapling chromium; do
+  if podman exec "$gateway" sh -c "command -v $tool" >/dev/null 2>&1; then
+    fail "the gateway image contains $tool"
+  else
+    pass "the gateway image has no $tool"
+  fi
+done
+resolvers=$(podman exec "$gateway" sh -c "awk '/^nameserver/ {print \$2}' /etc/resolv.conf" 2>/dev/null | tr '\n' ' ')
+expect "gateway resolves names through public resolvers only" "1.1.1.1 9.9.9.9 " "$resolvers"
+if podman exec "$gateway" grep -q '^search' /etc/resolv.conf 2>/dev/null; then
+  fail "gateway resolv.conf has a search domain"
+else
+  pass "gateway resolv.conf has no search domain"
+fi
+
 gateway_ports=$(podman inspect -f '{{range $k, $v := .NetworkSettings.Ports}}{{range $v}}{{.HostIP}}:{{.HostPort}} {{end}}{{end}}' "$gateway" 2>/dev/null)
 expect "gateway publishes only $1:$2" "$1:$2" "${gateway_ports% }"
 server_ports=$(podman inspect -f '{{range $k, $v := .NetworkSettings.Ports}}{{range $v}}{{.HostIP}}:{{.HostPort}} {{end}}{{end}}' "$server" 2>/dev/null)
@@ -114,7 +141,7 @@ for target in https://1.1.1.1 https://example.com; do
   fi
 done
 if in_server getent hosts example.com >/dev/null 2>&1; then
-  warn "server resolves public names itself; DNS queries can leave the internal network"
+  fail "server resolves public names itself; DNS queries can leave the internal network"
 else
   pass "server cannot resolve public names"
 fi
@@ -124,6 +151,11 @@ denied=$(podman exec "$gateway" printenv EGRESS_DENY_CIDRS | tr ',' '\n' | grep 
 for target in http://127.0.0.1/ http://10.0.0.1/ http://169.254.169.254/ ${denied:+"http://${denied%/*}/"}; do
   expect "proxy refuses $target" 403 \
     "$(in_server curl -sS --max-time 20 --proxy "$proxy" --noproxy '' -o /dev/null -w '%{http_code}' "$target" 2>/dev/null)"
+done
+# IPv6 and mapped forms. --globoff lets curl take the brackets.
+for target in 'http://[::1]/' 'http://[::ffff:127.0.0.1]/' 'http://[fd7a:115c:a1e0::1]/' 'http://[64:ff9b::7f00:1]/'; do
+  expect "proxy refuses $target" 403 \
+    "$(in_server curl -sS --globoff --max-time 20 --proxy "$proxy" --noproxy '' -o /dev/null -w '%{http_code}' "$target" 2>/dev/null)"
 done
 expect "proxy refuses a tunnel to loopback" 403 \
   "$(in_server curl -sS --max-time 20 --proxy "$proxy" --noproxy '' -o /dev/null -w '%{http_connect}' https://127.0.0.1/ 2>/dev/null)"

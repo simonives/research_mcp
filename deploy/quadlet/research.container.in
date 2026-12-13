@@ -26,10 +26,10 @@ Environment=NODE_USE_ENV_PROXY=1
 Environment=HTTP_PROXY=http://research-gateway:3128
 Environment=HTTPS_PROXY=http://research-gateway:3128
 ReadOnly=true
-Tmpfs=/tmp:rw,size=1G,mode=1777
+Tmpfs=/tmp:rw,size=1G,mode=1777,nosuid,nodev,noexec
 DropCapability=all
 NoNewPrivileges=true
-PodmanArgs=--memory=2g --pids-limit=512
+PodmanArgs=--memory=2g --memory-swap=2g --cpus=2 --pids-limit=512
 
 [Service]
 Restart=on-failure

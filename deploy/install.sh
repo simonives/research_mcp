@@ -6,8 +6,8 @@
 #   deploy/install.sh TAILNET_IPV4 PORT SECRETS_FILE [HOME_PUBLIC_IPV4]
 #
 # SECRETS_FILE holds KEY=value lines (no quotes), mode 600, outside the clone.
-# Set EGRESS_ALLOW_HOSTS (comma-separated) in the environment to let the server
-# reach services you run; each entry is reachable on any port.
+# Set EGRESS_ALLOW_HOSTS (comma-separated; `host` for ports 80 and 443, `host:port` for one port) in the environment to let the server
+# reach services you run. Entries skip the private-address and refused-address checks.
 set -euo pipefail
 
 die() {
@@ -78,13 +78,16 @@ while read -r _ _ family cidr _; do
 done <<<"$addresses"
 deny_cidrs=$(IFS=,; echo "${deny[*]-}")
 
-[[ -n $home_ip ]] || echo "warning: no home public IPv4 given; behind NAT the server can still reach it" >&2
+if [[ -z $home_ip && ${EGRESS_NO_HOME_IP:-} != yes ]]; then
+  die "no home public IPv4 given. Behind NAT the server could reach this network through it. Pass it as the fourth argument, or set EGRESS_NO_HOME_IP=yes if the host has a public address of its own"
+fi
 [[ -n $deny_cidrs ]] || echo "warning: no public address found on this host; EGRESS_DENY_CIDRS is empty" >&2
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
 unit_dir=${XDG_CONFIG_HOME:-$HOME/.config}/containers/systemd
 
 podman build -t localhost/research-mcp:latest -f "$repo/deploy/Containerfile" "$repo"
+podman build --target gateway -t localhost/research-mcp-gateway:latest -f "$repo/deploy/Containerfile" "$repo"
 
 mkdir -p "$unit_dir"
 for template in "$repo"/deploy/quadlet/*.in; do
