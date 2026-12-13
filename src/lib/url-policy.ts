@@ -66,6 +66,7 @@ function lowIpv4(ip: string): string {
 export function isBlockedAddress(ip: string): boolean {
   const bare = ip.split('%')[0] ?? ''; // drop any IPv6 zone id
   const family = isIP(bare);
+  if (family === 4 && bare !== ip) return true; // only IPv6 has zones
   if (family === 4) return blockedV4.check(bare, 'ipv4');
   if (family !== 6) return true;
   if (embeddedV4.check(bare, 'ipv6')) return blockedV4.check(lowIpv4(bare), 'ipv4');
