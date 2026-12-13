@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import type { Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { connect as tcpConnect, type AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -217,3 +217,21 @@ for (const [name, env, message] of [
     assert.ok(!stderr().includes(apiKey));
   });
 }
+
+test('a rejected request with an unfinished body has its socket closed', { timeout: 5_000 }, async () => {
+  const socket = tcpConnect((server.address() as AddressInfo).port, '127.0.0.1');
+  let received = '';
+  socket.on('data', (data) => (received += data.toString()));
+  socket.on('error', () => {});
+  const closed = new Promise((resolve) => socket.once('close', resolve));
+  socket.write('POST /mcp HTTP/1.1\r\nHost: x\r\nContent-Length: 5000000\r\n\r\nabc');
+  let timer: NodeJS.Timeout | undefined;
+  const outcome = await Promise.race([
+    closed.then(() => 'closed'),
+    new Promise((resolve) => (timer = setTimeout(resolve, 3_000, 'still open'))),
+  ]);
+  clearTimeout(timer);
+  socket.destroy();
+  assert.match(received, /^HTTP\/1\.1 401/);
+  assert.equal(outcome, 'closed');
+});

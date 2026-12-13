@@ -33,11 +33,12 @@ function sendError(
     ...(req.complete ? { connection: 'close' } : {}),
     ...headers,
   });
+  // Taken from the request: Node detaches `res.socket` before the `end` callback runs.
+  const { socket } = req;
   res.end(
     JSON.stringify({ jsonrpc: '2.0', error: { code: status === 400 ? -32700 : -32000, message }, id: null }),
     () => {
-      if (req.complete || !res.socket || res.socket.destroyed) return;
-      const socket = res.socket;
+      if (req.complete || socket.destroyed) return;
       const timer = setTimeout(() => socket.destroy(), CLOSE_GRACE_MS);
       timer.unref();
       socket.once('close', () => clearTimeout(timer));
