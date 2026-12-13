@@ -264,12 +264,13 @@ test('a scrapling failure does not echo its command line or output', async () =>
 });
 
 test('chromium uses the bundled browser and the proxy', () => {
-  assert.deepEqual(chromiumLaunchOptions(undefined), { headless: true });
-  assert.deepEqual(chromiumLaunchOptions('http://proxy.invalid:1'), {
-    headless: true,
-    proxy: { server: 'http://proxy.invalid:1' },
-  });
-  assert.deepEqual(chromiumLaunchOptions('http://u:p%40ss@proxy.invalid:1'), {
+  const proxyOf = (value: string | undefined) => {
+    const { headless, proxy } = chromiumLaunchOptions(value);
+    return { headless, proxy };
+  };
+  assert.deepEqual(proxyOf(undefined), { headless: true, proxy: undefined });
+  assert.deepEqual(proxyOf('http://proxy.invalid:1'), { headless: true, proxy: { server: 'http://proxy.invalid:1' } });
+  assert.deepEqual(proxyOf('http://u:p%40ss@proxy.invalid:1'), {
     headless: true,
     proxy: { server: 'http://proxy.invalid:1', username: 'u', password: 'p@ss' },
   });

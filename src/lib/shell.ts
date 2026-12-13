@@ -53,6 +53,37 @@ const DEFAULT_MAX_BUFFER = 32 * 1024 * 1024;
  */
 const CURL_GUARD_ARGS = ['-q', '--proto', '=http,https', '--proto-redir', '=http,https', '--globoff'];
 
+/**
+ * Variables a child process may inherit. Everything else, the API key and the
+ * search keys above all, stays with the server: a browser or fetcher that a hostile
+ * page has compromised must not be able to read them from its environment.
+ */
+const CHILD_ENV_ALLOWLIST = [
+  'PATH',
+  'HOME',
+  'LANG',
+  'LC_ALL',
+  'TZ',
+  'TMPDIR',
+  'PLAYWRIGHT_BROWSERS_PATH',
+  'HTTP_PROXY',
+  'HTTPS_PROXY',
+  'NO_PROXY',
+  'http_proxy',
+  'https_proxy',
+  'no_proxy',
+] as const;
+
+/** The environment for a child process: the allow-listed variables of `source` and nothing else. */
+export function childEnv(source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const name of CHILD_ENV_ALLOWLIST) {
+    const value = source[name];
+    if (value !== undefined) env[name] = value;
+  }
+  return env;
+}
+
 function isAllowed(binary: string): binary is AllowedBinary {
   return (ALLOWED_BINARIES as readonly string[]).includes(binary);
 }
@@ -73,7 +104,7 @@ function execGroup(
   limits: { timeoutMs: number; maxBuffer: number; signal?: AbortSignal },
 ): Promise<Output> {
   return new Promise((resolve, reject) => {
-    const child = spawn(binary, args, { detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(binary, args, { detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: childEnv() });
     const chunks: Record<keyof Output, Buffer[]> = { stdout: [], stderr: [] };
     let size = 0;
     let killed = false;
@@ -152,7 +183,7 @@ export async function run(
 
   const argv = binary === 'curl' ? [...CURL_GUARD_ARGS, ...args] : args;
   // A proxy URL may carry a password; keep it out of the log.
-  logger.debug('shell.run', { binary, args: argv.map((a) => a.replace(/\/\/[^/@\s]+@/, '//***@')) });
+  logger.debug('shell.run', { binary, args: argv.map((a) => a.replace(/\/\/[^/@\s]+@/g, '//***@')) });
 
   const { killGroup, signal } = options;
   try {
@@ -163,6 +194,7 @@ export async function run(
           maxBuffer,
           windowsHide: true,
           encoding: 'utf8',
+          env: childEnv(),
           ...(signal ? { signal } : {}),
         });
     return { stdout, stderr, code: 0 };
