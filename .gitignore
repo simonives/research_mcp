@@ -8,6 +8,10 @@ dist/
 .env
 .env.*
 !.env.example
+secrets.conf
+*.pem
+*.key
+.npmrc
 
 # Local working files
 .tmp/
