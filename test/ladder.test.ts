@@ -243,7 +243,7 @@ test('runScrapling solves Cloudflare challenges and passes the proxy only when s
   await runScrapling(URL_UNDER_TEST, 'out.html', { timeoutMs: 30_000, proxy: 'http://proxy.invalid:1' }, exec);
   await runScrapling(URL_UNDER_TEST, 'out.html', { timeoutMs: 30_000 }, exec);
   assert.deepEqual(calls[0]?.args, [
-    'extract', 'stealthy-fetch', URL_UNDER_TEST, 'out.html',
+    'extract', 'fetch', URL_UNDER_TEST, 'out.html',
     '--solve-cloudflare', '--timeout', '30000', '--proxy', 'http://proxy.invalid:1',
   ]);
   assert.equal(calls[0]?.binary, 'scrapling');

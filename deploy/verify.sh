@@ -17,7 +17,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 server=research
 gateway=research-gateway
 proxy=http://research-gateway:3128
-redirector=${VERIFY_REDIRECTOR:-https://httpbin.org/redirect-to?url=}
+redirector=${VERIFY_REDIRECTOR:-https://postman-echo.com/redirect-to?url=}
 slow_url=${VERIFY_SLOW_URL:-https://httpbin.org/delay/10}
 failures=0
 
@@ -58,9 +58,9 @@ else
 fi
 version=$(in_server scrapling --version 2>&1)
 if [[ $version == *0.5.3* ]]; then pass "scrapling is 0.5.3"; else fail "scrapling --version: $version"; fi
-help=$(in_server scrapling extract stealthy-fetch --help 2>&1)
+help=$(in_server scrapling extract fetch --help 2>&1)
 for flag in --solve-cloudflare --proxy --timeout; do
-  if [[ $help == *"$flag"* ]]; then pass "stealthy-fetch has $flag"; else fail "stealthy-fetch lacks $flag"; fi
+  if [[ $help == *"$flag"* ]]; then pass "scrapling fetch has $flag"; else fail "scrapling fetch lacks $flag"; fi
 done
 
 echo "== hardening"
@@ -96,9 +96,9 @@ for name in "$server" "$gateway"; do
   fi
 done
 
-gateway_ports=$(podman inspect -f '{{range $k, $v := .NetworkSettings.Ports}}{{range $v}}{{.HostIp}}:{{.HostPort}} {{end}}{{end}}' "$gateway" 2>/dev/null)
+gateway_ports=$(podman inspect -f '{{range $k, $v := .NetworkSettings.Ports}}{{range $v}}{{.HostIP}}:{{.HostPort}} {{end}}{{end}}' "$gateway" 2>/dev/null)
 expect "gateway publishes only $1:$2" "$1:$2" "${gateway_ports% }"
-server_ports=$(podman inspect -f '{{range $k, $v := .NetworkSettings.Ports}}{{range $v}}{{.HostIp}}:{{.HostPort}} {{end}}{{end}}' "$server" 2>/dev/null)
+server_ports=$(podman inspect -f '{{range $k, $v := .NetworkSettings.Ports}}{{range $v}}{{.HostIP}}:{{.HostPort}} {{end}}{{end}}' "$server" 2>/dev/null)
 expect "server publishes no ports" "" "${server_ports% }"
 server_nets=$(podman inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$server" 2>/dev/null)
 expect "server is attached only to research-internal" "research-internal" "${server_nets% }"

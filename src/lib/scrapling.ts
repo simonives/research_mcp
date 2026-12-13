@@ -24,7 +24,7 @@ const STARTUP_MS = 15_000;
 /** The least time in which a run can finish: the floor plus starting up. */
 export const SCRAPLING_NEEDS_MS = SOLVER_FLOOR_MS + STARTUP_MS;
 
-/** Run `scrapling extract stealthy-fetch`, writing the page's HTML to `outputFile`. */
+/** Run `scrapling extract fetch` (its StealthyFetcher command in 0.5.3), writing the page's HTML to `outputFile`. */
 export async function runScrapling(
   url: string,
   outputFile: string,
@@ -33,7 +33,7 @@ export async function runScrapling(
 ): Promise<void> {
   const args = [
     'extract',
-    'stealthy-fetch',
+    'fetch',
     url,
     outputFile,
     '--solve-cloudflare',

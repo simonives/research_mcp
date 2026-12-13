@@ -54,7 +54,7 @@ function processes() {
 
 async function timeoutCheck() {
   const { run } = await import(`${process.env.VERIFY_APP_DIR || '/app'}/dist/lib/shell.js`);
-  const args = ['extract', 'stealthy-fetch', url, '/tmp/verify-timeout.html', '--solve-cloudflare', '--timeout', '60000'];
+  const args = ['extract', 'fetch', url, '/tmp/verify-timeout.html', '--solve-cloudflare', '--timeout', '60000'];
   if (process.env.RESEARCH_MCP_PROXY) args.push('--proxy', process.env.RESEARCH_MCP_PROXY);
 
   let during = 0;
