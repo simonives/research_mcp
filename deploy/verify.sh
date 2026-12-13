@@ -117,7 +117,7 @@ for tool in curl wget python3 scrapling chromium; do
 done
 # The host's own name answers through its resolver (hosts file, LAN or tailnet DNS) and nowhere public.
 host_name=$(hostname)
-resolved=$(podman exec "$gateway" node -e "require('dns').promises.resolve4(process.argv[1]).then((a) => console.log('resolved ' + a.join(' ')), (e) => console.log(e.code))" "$host_name" 2>&1)
+resolved=$(podman exec "$gateway" node --input-type=module -e "import { systemLookup } from 'file:///app/dist/gateway/policy.js'; systemLookup(process.argv[1]).then((a) => console.log('resolved ' + a.map((x) => x.address).join(' ')), (e) => console.log(e.code))" "$host_name" 2>&1)
 expect "gateway cannot resolve the host's own name through local DNS" ENOTFOUND "$resolved"
 
 gateway_ports=$(podman inspect -f '{{range $k, $v := .NetworkSettings.Ports}}{{range $v}}{{.HostIP}}:{{.HostPort}} {{end}}{{end}}' "$gateway" 2>/dev/null)
