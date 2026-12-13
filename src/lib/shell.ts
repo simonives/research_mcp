@@ -2,9 +2,8 @@
  * Guarded local-tool bridge.
  *
  * This is the ONLY place the server invokes external binaries. It exists so
- * research_mcp can retrieve and process web content using the tools already
- * installed on the user's machine — reproducing the user's own access — while
- * keeping a tight security boundary:
+ * research_mcp can retrieve web content with the retrieval tools installed
+ * alongside it, while keeping a tight security boundary:
  *
  *   - Allowlist of binaries only (no arbitrary commands).
  *   - Arguments are passed as an array to execFile (NO shell, so no string
@@ -21,7 +20,7 @@ import { logger } from '../logger.js';
 const execFileAsync = promisify(execFile);
 
 /** Binaries this server is permitted to invoke. */
-export const ALLOWED_BINARIES = ['curl', 'wget'] as const;
+export const ALLOWED_BINARIES = ['curl', 'wget', 'scrapling'] as const;
 export type AllowedBinary = (typeof ALLOWED_BINARIES)[number];
 
 export interface RunOptions {
@@ -72,7 +71,8 @@ export async function run(
   const maxBuffer = options.maxBuffer ?? DEFAULT_MAX_BUFFER;
 
   const argv = binary === 'curl' ? [...CURL_GUARD_ARGS, ...args] : args;
-  logger.debug('shell.run', { binary, args: argv });
+  // A proxy URL may carry a password; keep it out of the log.
+  logger.debug('shell.run', { binary, args: argv.map((a) => a.replace(/\/\/[^/@\s]+@/, '//***@')) });
 
   try {
     const { stdout, stderr } = await execFileAsync(binary, argv, {

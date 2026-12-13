@@ -1,14 +1,13 @@
 /**
  * Tool: fetch-url
  *
- * Retrieves web content server-side, from the user's own machine, reproducing
- * the access the user would have in their own browser rather than that of a
- * blockable crawler. Uses a progressive retrieval ladder:
+ * Retrieves web content from the research server, using a progressive retrieval
+ * ladder:
  *
- *   curl  →  wget  →  headless Chrome (Playwright, optional)
+ *   curl  →  wget  →  Scrapling  →  headless Chrome (Playwright, optional)
  *
  * HTML is returned as clean Markdown; JSON and text pass through; PDFs and
- * other binaries are saved to disk and their path is reported.
+ * other binaries are identified, not returned.
  */
 
 import { z } from 'zod';
@@ -22,10 +21,10 @@ const inputSchema = {
     .url()
     .describe('The absolute http(s) URL to retrieve.'),
   method: z
-    .enum(['auto', 'curl', 'wget', 'chrome'])
+    .enum(['auto', 'curl', 'wget', 'scrapling', 'chrome'])
     .default('auto')
     .describe(
-      "Retrieval strategy. 'auto' (default) runs the full ladder, escalating to a headless browser only if a page is blocked or JS-rendered. Force 'chrome' for known JavaScript-heavy or bot-protected pages.",
+      "Retrieval strategy. 'auto' (default) runs the full ladder, escalating to a browser only if a page is blocked or JS-rendered. Force 'scrapling' for bot-protected pages or 'chrome' for JavaScript-heavy ones.",
     ),
   timeout_seconds: z
     .number()
@@ -33,7 +32,7 @@ const inputSchema = {
     .min(1)
     .max(120)
     .default(30)
-    .describe('Maximum time to wait for the retrieval, in seconds (1-120).'),
+    .describe('Maximum time to wait for each retrieval attempt, in seconds (1-120). Scrapling allows at least 60.'),
 };
 
 export function registerFetchUrlTool(server: McpServer): void {
@@ -42,7 +41,7 @@ export function registerFetchUrlTool(server: McpServer): void {
     {
       title: 'Fetch URL',
       description:
-        'Retrieve a web page or file from the user\'s own machine, reproducing the user\'s access (their IP/VPN and a real browser User-Agent) so resources that block generic crawlers still work. Runs a retrieval ladder (curl → wget → headless Chrome) and returns HTML as clean Markdown, JSON/text as-is, and saves PDFs/binaries to disk with a reported path. Use this to read sources that a direct client cannot reach; pair it with web search, which finds the URLs to fetch.',
+        'Retrieve a web page or file from the research server. Runs a retrieval ladder (curl → wget → Scrapling → headless Chrome) and returns HTML as clean Markdown and JSON/text as-is; for a PDF, use extract-from-pdf. Bodies over 25 MiB are refused. Pair it with web search, which finds the URLs to fetch.',
       inputSchema,
       annotations: {
         title: 'Fetch URL',
@@ -66,7 +65,6 @@ export function registerFetchUrlTool(server: McpServer): void {
           `- **Method:** ${result.method}${result.status ? ` (HTTP ${result.status})` : ''}`,
           `- **Type:** ${result.contentType} → ${result.kind}`,
           `- **Size:** ${(result.bytes / 1024).toFixed(1)} KiB`,
-          ...(result.savedPath ? [`- **Saved to:** ${result.savedPath}`] : []),
           ...(result.notes.length ? ['', '> ' + result.notes.join('\n> ')] : []),
           '',
           '---',
@@ -85,8 +83,8 @@ export function registerFetchUrlTool(server: McpServer): void {
             {
               type: 'text',
               text:
-                `Error fetching ${args.url}: ${message}\n\n` +
-                'Suggestions: verify the URL is reachable; for JavaScript-heavy or bot-protected pages try method="chrome" (requires Playwright: `npm install playwright`).',
+                `The research server could not fetch ${args.url}: ${message}\n\n` +
+                'Suggestions: check the URL is publicly reachable; for bot-protected pages try method="scrapling", for JavaScript-heavy ones method="chrome".',
             },
           ],
         };

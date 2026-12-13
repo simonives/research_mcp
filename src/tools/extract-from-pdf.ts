@@ -15,9 +15,9 @@ import type { Profile } from '../server.js';
 
 const PROFILES = {
   server: {
-    source: 'An http(s) URL to a PDF. It is retrieved server-side first.',
+    source: 'An http(s) URL to a PDF. The research server retrieves it first.',
     description:
-      'Extract text from a PDF for appraisal or data extraction. Accepts an http(s) URL (retrieved server-side via the fetch-url ladder, so paywalled-but-entitled or bot-protected PDFs work); for a local file use the research-local server. Returns the extracted text in-process — no external converters required. Pair with appraise-evidence to critically appraise a retrieved paper.',
+      'Extract text from a PDF for appraisal or data extraction. Accepts an http(s) URL, retrieved from the research server via the fetch-url ladder; for a local file use the research-local server. Returns the extracted text in-process — no external converters required. Pair with appraise-evidence to critically appraise a retrieved paper.',
   },
   local: {
     source: 'A local file path to a PDF.',
@@ -77,7 +77,7 @@ export function registerExtractFromPdfTool(server: McpServer, profile: Profile):
                 {
                   type: 'text',
                   text:
-                    `The URL did not return a PDF (got ${fetched.contentType} → ${fetched.kind}). ` +
+                    `The research server did not get a PDF from that URL (got ${fetched.contentType} → ${fetched.kind}). ` +
                     'For HTML pages use fetch-url instead.',
                 },
               ],

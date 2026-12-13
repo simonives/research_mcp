@@ -20,8 +20,8 @@ before(async () => {
 });
 after(() => server.close());
 
-test('only curl and wget may be run', () => {
-  assert.deepEqual([...ALLOWED_BINARIES], ['curl', 'wget']);
+test('only curl, wget and scrapling may be run', () => {
+  assert.deepEqual([...ALLOWED_BINARIES], ['curl', 'wget', 'scrapling']);
 });
 
 test('curl refuses file URLs', async () => {
