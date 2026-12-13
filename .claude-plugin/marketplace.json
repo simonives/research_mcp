@@ -1,0 +1,14 @@
+{
+  "name": "research-mcp",
+  "description": "Skills for the research_mcp server.",
+  "owner": {
+    "name": "Simon Ives"
+  },
+  "plugins": [
+    {
+      "name": "research",
+      "source": "./plugin",
+      "description": "Research workflows and retrieval guidance for the research_mcp server."
+    }
+  ]
+}
