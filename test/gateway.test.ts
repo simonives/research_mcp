@@ -175,7 +175,7 @@ test('GET through an allow-listed name connects to the resolved address, resolve
     res.writeHead(200, { 'x-origin': 'yes', connection: 'close, x-hop', 'x-hop': '1' }).end('hello');
   });
   const calls: string[] = [];
-  const port = await proxy(t, { allowHosts: ['origin.test'], calls });
+  const port = await proxy(t, { allowHosts: [`origin.test:${originPort}`], calls });
   const reply = await via(port, `http://origin.test:${originPort}/a?b=1`, {
     headers: { host: 'spoofed.test', 'proxy-authorization': 'x', connection: 'x-secret', 'x-secret': '1', 'x-keep': '2' },
   });
@@ -201,7 +201,7 @@ test('request bodies keep their framing', async (t) => {
       res.end();
     });
   });
-  const port = await proxy(t, { allowHosts: ['origin.test'] });
+  const port = await proxy(t, { allowHosts: [`origin.test:${originPort}`] });
   const target = `http://origin.test:${originPort}/`;
   await via(port, target, { method: 'POST', body: 'posted' });
   await via(port, target, { headers: { 'transfer-encoding': 'chunked' }, body: 'chunked' });
@@ -213,7 +213,7 @@ test('a redirect reaches the client, and following it answers 403', async (t) =>
   const originPort = await origin(t, (_req, res) => {
     res.writeHead(302, { location: 'http://127.0.0.1/' }).end();
   });
-  const port = await proxy(t, { allowHosts: ['origin.test'] });
+  const port = await proxy(t, { allowHosts: [`origin.test:${originPort}`] });
   const first = await via(port, `http://origin.test:${originPort}/`);
   assert.equal(first.status, 302);
   assert.equal(first.headers.location, 'http://127.0.0.1/');
@@ -223,7 +223,7 @@ test('a redirect reaches the client, and following it answers 403', async (t) =>
 test('CONNECT to an allow-listed name passes bytes both ways', async (t) => {
   const echoPort = await listen(t, createTcpServer((s) => s.pipe(s)));
   const calls: string[] = [];
-  const port = await proxy(t, { allowHosts: ['origin.test'], calls });
+  const port = await proxy(t, { allowHosts: [`origin.test:${echoPort}`], calls });
   const { status, socket } = await tunnel(port, `origin.test:${echoPort}`);
   assert.equal(status, 200);
   const received = readAll(socket);
@@ -240,7 +240,7 @@ test('an unreachable or invalid origin answers 502 and the proxy survives', asyn
   const badPort = await listen(t, createTcpServer((s) => {
     s.once('data', () => s.end('HTTP/1.1 099 Nope\r\ncontent-length: 0\r\n\r\n'));
   }));
-  const port = await proxy(t, { allowHosts: ['origin.test'] });
+  const port = await proxy(t, { allowHosts: [`origin.test:${deadPort}`, `origin.test:${badPort}`] });
   assert.equal((await via(port, `http://origin.test:${deadPort}/`)).status, 502);
   const { status, socket } = await tunnel(port, `origin.test:${deadPort}`);
   socket.destroy();

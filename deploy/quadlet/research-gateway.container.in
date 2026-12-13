@@ -4,8 +4,9 @@
 # Proxy trust is by network position. The proxy takes no credentials; it listens on
 # the gateway's internal address alone.
 #
-# Every EGRESS_ALLOW_HOSTS entry may be reached on ANY port, and skips both the
-# private-address check and EGRESS_DENY_CIDRS. List only services you run.
+# An EGRESS_ALLOW_HOSTS entry is reached on ports 80 and 443 (`host`) or on the one
+# port given (`host:port`), and skips both the private-address check and
+# EGRESS_DENY_CIDRS. List only services you run.
 [Unit]
 Description=Research MCP egress gateway
 # The user manager cannot order on a system unit, so this line has no effect in a
@@ -17,7 +18,7 @@ StartLimitIntervalSec=0
 
 [Container]
 ContainerName=research-gateway
-Image=localhost/research-mcp:latest
+Image=localhost/research-mcp-gateway:latest
 Exec=node dist/gateway/main.js
 # The outer network comes first: it carries the default route and the published port.
 Network=research-outer.network
@@ -26,17 +27,19 @@ PublishPort=@TAILNET_IP@:@PORT@:8080
 Environment=GATEWAY_PROXY_HOST=10.89.40.2
 Environment=GATEWAY_PROXY_PORT=3128
 Environment=GATEWAY_LISTEN_PORT=8080
-Environment=GATEWAY_TARGET=research:8080
+Environment=GATEWAY_TARGET=10.89.40.3:8080
+# Names are resolved by the gateway itself, asking these public servers, so a page cannot
+# probe the LAN's or the tailnet's DNS. An allow-listed name that only those answer must be
+# given as an address.
+Environment=EGRESS_DNS_SERVERS=1.1.1.1,9.9.9.9
 Environment=EGRESS_ALLOW_HOSTS=@EGRESS_ALLOW_HOSTS@
 # The host's own public addresses, filled in by install.sh.
 Environment=EGRESS_DENY_CIDRS=@EGRESS_DENY_CIDRS@
-# A slow name lookup holds a libuv thread until it gives up.
-Environment=UV_THREADPOOL_SIZE=64
 ReadOnly=true
-Tmpfs=/tmp:rw,size=1G,mode=1777
+Tmpfs=/tmp:rw,size=64M,mode=1777,nosuid,nodev,noexec
 DropCapability=all
 NoNewPrivileges=true
-PodmanArgs=--memory=2g --pids-limit=512
+PodmanArgs=--memory=512m --memory-swap=512m --cpus=1 --pids-limit=256
 
 [Service]
 Restart=on-failure

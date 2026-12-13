@@ -14,8 +14,30 @@ import { createServer } from './server.js';
 
 const MAX_BODY_BYTES = 1024 * 1024;
 const CLOSE_GRACE_MS = 1_000;
+/** A key shorter than this can be guessed; 32 characters is 128 bits even if typed as hex. */
+export const MIN_API_KEY_LENGTH = 32;
+/** The time a client has to send its headers, and its whole request. MCP requests are small. */
+const HEADERS_TIMEOUT_MS = 10_000;
+const REQUEST_TIMEOUT_MS = 30_000;
+/** Failed attempts are logged at once, then summarised no more than this often. */
+const AUTH_LOG_INTERVAL_MS = 10_000;
 
 const digest = (value: string): Buffer => createHash('sha256').update(value).digest();
+
+/** Records failed authentications for one server, without the key that was sent. */
+function createAuthLog(): (req: IncomingMessage) => void {
+  let lastLog = 0;
+  let failuresSinceLog = 0;
+  return (req) => {
+    failuresSinceLog += 1;
+    const now = Date.now();
+    if (now - lastLog < AUTH_LOG_INTERVAL_MS) return;
+    lastLog = now;
+    // The peer is the gateway's address, not the client's, because the gateway forwards raw TCP.
+    logger.warn('Authentication failed', { attempts: failuresSinceLog, peer: req.socket.remoteAddress });
+    failuresSinceLog = 0;
+  };
+}
 
 /** An error response. Closes the connection and drops any unread body after a brief flush window. */
 function sendError(
@@ -88,11 +110,17 @@ function readBody(req: IncomingMessage): Promise<string | undefined> {
   });
 }
 
-async function handle(req: IncomingMessage, res: ServerResponse, expected: Buffer): Promise<void> {
+async function handle(
+  req: IncomingMessage,
+  res: ServerResponse,
+  expected: Buffer,
+  recordAuthFailure: (req: IncomingMessage) => void,
+): Promise<void> {
   if (req.url?.split('?')[0] !== '/mcp') return sendError(req, res, 404, 'Not found');
 
   const key = req.headers['x-api-key'];
   if (typeof key !== 'string' || !timingSafeEqual(digest(key), expected)) {
+    recordAuthFailure(req);
     return sendError(req, res, 401, 'Unauthorised');
   }
 
@@ -123,15 +151,22 @@ async function handle(req: IncomingMessage, res: ServerResponse, expected: Buffe
 
 export async function startHttp(opts: { apiKey: string; port: number; host: string }): Promise<Server> {
   if (!opts.apiKey.trim()) throw new Error('An API key is required to serve over HTTP (set RESEARCH_MCP_API_KEY)');
+  if (opts.apiKey.length < MIN_API_KEY_LENGTH) {
+    throw new Error(`The API key must be at least ${MIN_API_KEY_LENGTH} characters long`);
+  }
   const expected = digest(opts.apiKey);
 
+  const recordAuthFailure = createAuthLog();
   const http = createHttpServer((req, res) => {
-    handle(req, res, expected).catch((error: unknown) => {
+    handle(req, res, expected, recordAuthFailure).catch((error: unknown) => {
       logger.error('HTTP request failed', error instanceof Error ? error.message : String(error));
       if (res.headersSent) res.destroy();
       else sendError(req, res, 500, 'Internal server error');
     });
   });
+
+  http.headersTimeout = HEADERS_TIMEOUT_MS;
+  http.requestTimeout = REQUEST_TIMEOUT_MS;
 
   await new Promise<void>((resolve, fail) => {
     http.once('error', fail);

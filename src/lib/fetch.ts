@@ -15,7 +15,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { run } from './shell.js';
+import { childEnv, run } from './shell.js';
 import { extractFromFile, normaliseContentType } from './extract.js';
 import { CACHE_MAX_BYTES, cacheDir, evictCache, withBrowserSlot } from './limits.js';
 import { fetchWithScrapling, SCRAPLING_NEEDS_MS } from './scrapling.js';
@@ -129,25 +129,33 @@ async function isChallengePage(raw: RawFetch): Promise<boolean> {
 
 // --- Strategy A: curl --------------------------------------------------------
 
+/**
+ * curl's arguments. No `--compressed`: --max-filesize counts bytes on the wire, so a small
+ * compressed bomb would expand past it on its way to the disk.
+ */
+export function curlArgs(url: string, bodyPath: string, opts: RungOptions): string[] {
+  const args = [
+    '--silent',
+    '--show-error',
+    '--location',
+    '--user-agent',
+    opts.userAgent,
+    '--max-time',
+    String(Math.max(1, Math.round(opts.timeoutMs / 1000))),
+    '--max-filesize',
+    String(opts.maxBytes),
+  ];
+  // The empty --noproxy stops NO_PROXY in the environment going around the proxy.
+  if (opts.proxy) args.push('--proxy', opts.proxy, '--noproxy', '');
+  args.push('--output', bodyPath);
+  args.push('--write-out', '%{http_code}\n%{content_type}\n%{url_effective}');
+  args.push('--', url);
+  return args;
+}
+
 const fetchWithCurl: Rung = (url, opts) =>
   withBodyPath(async (bodyPath) => {
-    const args = [
-      '--silent',
-      '--show-error',
-      '--location',
-      '--compressed',
-      '--user-agent',
-      opts.userAgent,
-      '--max-time',
-      String(Math.max(1, Math.round(opts.timeoutMs / 1000))),
-      '--max-filesize',
-      String(opts.maxBytes),
-    ];
-    // The empty --noproxy stops NO_PROXY in the environment going around the proxy.
-    if (opts.proxy) args.push('--proxy', opts.proxy, '--noproxy', '');
-    args.push('--output', bodyPath);
-    args.push('--write-out', '%{http_code}\n%{content_type}\n%{url_effective}');
-    args.push('--', url);
+    const args = curlArgs(url, bodyPath, opts);
 
     const { stdout, code } = await run('curl', args, {
       timeoutMs: opts.timeoutMs + 5_000,
@@ -168,25 +176,33 @@ const fetchWithCurl: Rung = (url, opts) =>
 
 // --- Strategy B: wget --------------------------------------------------------
 
+/**
+ * wget's arguments. Every scheme it could be redirected to goes through the proxy, ftp
+ * included, and it does not decompress, so the size watch below sees the real size.
+ */
+export function wgetArgs(url: string, bodyPath: string, opts: RungOptions): string[] {
+  const args = [
+    '--no-config',
+    '--quiet',
+    '--output-document',
+    bodyPath,
+    '--user-agent',
+    opts.userAgent,
+    `--timeout=${Math.max(1, Math.round(opts.timeoutMs / 1000))}`,
+    '--tries=2',
+    '--max-redirect=10',
+  ];
+  if (opts.proxy) {
+    const settings = ['use_proxy=on', `http_proxy=${opts.proxy}`, `https_proxy=${opts.proxy}`, `ftp_proxy=${opts.proxy}`, 'no_proxy='];
+    for (const setting of settings) args.push('-e', setting);
+  }
+  args.push('--', url);
+  return args;
+}
+
 const fetchWithWget: Rung = (url, opts) =>
   withBodyPath(async (bodyPath) => {
-    const args = [
-      '--no-config',
-      '--quiet',
-      '--output-document',
-      bodyPath,
-      '--user-agent',
-      opts.userAgent,
-      `--timeout=${Math.max(1, Math.round(opts.timeoutMs / 1000))}`,
-      '--tries=2',
-      '--compression=auto',
-    ];
-    if (opts.proxy) {
-      for (const setting of ['use_proxy=on', `http_proxy=${opts.proxy}`, `https_proxy=${opts.proxy}`, 'no_proxy=']) {
-        args.push('-e', setting);
-      }
-    }
-    args.push('--', url);
+    const args = wgetArgs(url, bodyPath, opts);
 
     // wget has no size limit of its own for one file, so watch the file grow.
     const tooLarge = new AbortController();
@@ -218,16 +234,26 @@ const fetchWithWget: Rung = (url, opts) =>
 
 // --- Strategy D: headless Chromium (optional) --------------------------------
 
-/** Playwright's bundled Chromium, behind the proxy when there is one. */
+/** Flags for every launch: WebRTC may not open UDP around the proxy, and a page may not grow the heap without limit. */
+const CHROMIUM_ARGS = [
+  '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
+  '--enforce-webrtc-ip-permission-check',
+  '--js-flags=--max-old-space-size=768',
+];
+
+/** Playwright's bundled Chromium, behind the proxy when there is one, with none of the server's secrets in its environment. */
 export function chromiumLaunchOptions(proxy: string | undefined): {
   headless: boolean;
+  env: NodeJS.ProcessEnv;
+  args: string[];
   proxy?: { server: string; username?: string; password?: string };
 } {
-  if (!proxy) return { headless: true };
+  const common = { headless: true, env: childEnv(), args: [...CHROMIUM_ARGS] };
+  if (!proxy) return common;
   // Playwright takes credentials apart from the server address.
   const { protocol, host, username, password } = new URL(proxy);
   return {
-    headless: true,
+    ...common,
     proxy: {
       server: `${protocol}//${host}`,
       ...(username ? { username: decodeURIComponent(username), password: decodeURIComponent(password) } : {}),
@@ -257,6 +283,9 @@ const fetchWithChrome: Rung = (url, opts) =>
       const page = await context.newPage();
       const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: left() });
       const status = response?.status() ?? 0;
+      // A page may build a document far larger than the limit; ask for its size before pulling it out.
+      const domChars = await page.evaluate(() => document.documentElement.outerHTML.length);
+      if (domChars > opts.maxBytes) throw new BodyTooLarge('chrome', opts.maxBytes);
       const html = await page.content();
       const finalUrl = page.url();
 
@@ -353,7 +382,13 @@ export async function fetchUrl(rawUrl: string, options: FetchOptions = {}): Prom
           result = chromeResult;
         }
       } catch (error) {
-        notes.push(`Could not render with headless Chrome: ${(error as Error).message}`);
+        logger.warn('Headless Chrome failed', { message: (error as Error).message });
+        // Browser errors carry local paths and the proxy address; only our own size error is passed on.
+        notes.push(
+          error instanceof BodyTooLarge
+            ? `Could not render with headless Chrome: ${error.message}`
+            : 'Could not render with headless Chrome.',
+        );
       }
     }
 

@@ -18,8 +18,15 @@ import { logger } from '../logger.js';
 import { EgressRefused, isAllowListed, resolveAllowed, systemLookup, type Lookup } from './policy.js';
 
 const CONNECT_TIMEOUT_MS = 30_000;
-const IDLE_TIMEOUT_MS = 10 * 60_000;
+/** The proxy's connections carry one page load at a time, bounded by the 150 s retrieval limit. */
+const PROXY_IDLE_TIMEOUT_MS = 2 * 60_000;
+/** A tool call can be silent for as long as the retrieval limit before it answers. */
+const FORWARD_IDLE_TIMEOUT_MS = 5 * 60_000;
+/** The wait for the far side to take the last bytes once the near side has closed. */
+const DRAIN_TIMEOUT_MS = 2_000;
 const MAX_CONNECTIONS = 256; // per listener
+/** One peer's share of the forwarder, so that no single address can fill it. */
+const MAX_CONNECTIONS_PER_PEER = 64;
 
 /** host:port, with IPv6 in brackets. Nothing else: no userinfo, path or zone id. */
 const AUTHORITY = /^(\[[0-9a-fA-F:.]+\]|[A-Za-z0-9._-]+):(\d{1,5})$/;
@@ -36,14 +43,22 @@ export function parseAuthority(value: string): { host: string; port: number } | 
 function splice(a: Duplex, b: Duplex): void {
   for (const [from, to] of [[a, b], [b, a]] as const) {
     from.on('error', () => to.destroy());
-    // Flush what is already queued for the other side, then drop it.
-    from.on('close', () => to.end(() => to.destroy()));
+    // Flush what is already queued for the other side, then drop it. A far side that has stopped
+    // reading must not keep the connection for ever.
+    from.on('close', () => {
+      const drain = setTimeout(() => to.destroy(), DRAIN_TIMEOUT_MS);
+      drain.unref();
+      to.end(() => {
+        clearTimeout(drain);
+        to.destroy();
+      });
+    });
     from.pipe(to);
   }
 }
 
 /** Connect to a socket address, failing after CONNECT_TIMEOUT_MS. */
-function dial(host: string, port: number): Promise<Socket> {
+function dial(host: string, port: number, idleMs: number): Promise<Socket> {
   return new Promise((done, fail) => {
     const socket = connect({ host, port, allowHalfOpen: true });
     const timer = setTimeout(() => socket.destroy(new Error('connect timeout')), CONNECT_TIMEOUT_MS);
@@ -53,7 +68,7 @@ function dial(host: string, port: number): Promise<Socket> {
     });
     socket.once('connect', () => {
       clearTimeout(timer);
-      socket.setTimeout(IDLE_TIMEOUT_MS, () => socket.destroy());
+      socket.setTimeout(idleMs, () => socket.destroy());
       done(socket);
     });
   });
@@ -70,10 +85,10 @@ type Options = ProxyOptions & { lookup: Lookup };
 
 /** Ports 80 and 443 only, unless the host is allow-listed. Returns the address to connect to. */
 async function admit(host: string, port: number, opts: Options): Promise<string> {
-  if (port !== 80 && port !== 443 && !isAllowListed(host, opts.allowHosts)) {
+  if (port !== 80 && port !== 443 && !isAllowListed(host, opts.allowHosts, port)) {
     throw new EgressRefused(`port ${port} not allowed`);
   }
-  return resolveAllowed(host, opts);
+  return resolveAllowed(host, { ...opts, port });
 }
 
 /** The status for a request that was not admitted. Logs the host and reason, nothing else. */
@@ -156,7 +171,14 @@ async function forwardRequest(req: IncomingMessage, res: ServerResponse, opts: O
     setHost: false,
     agent: false,
   });
-  upstream.setTimeout(IDLE_TIMEOUT_MS, () => upstream.destroy(new Error('idle timeout')));
+  upstream.setTimeout(PROXY_IDLE_TIMEOUT_MS, () => upstream.destroy(new Error('idle timeout')));
+  // The idle timeout above starts only once a socket exists; this one bounds the connection itself.
+  const connectTimer = setTimeout(() => upstream.destroy(new Error('connect timeout')), CONNECT_TIMEOUT_MS);
+  upstream.once('socket', (socket) => {
+    if (!socket.connecting) clearTimeout(connectTimer);
+    else socket.once('connect', () => clearTimeout(connectTimer));
+  });
+  upstream.once('close', () => clearTimeout(connectTimer));
   upstream.on('response', (from) => {
     try {
       res.writeHead(from.statusCode ?? 502, endToEnd(from.headers));
@@ -182,7 +204,7 @@ async function tunnel(req: IncomingMessage, client: Duplex, head: Buffer, opts: 
 
   let upstream: Socket;
   try {
-    upstream = await dial(await admit(target.host, target.port, opts), target.port);
+    upstream = await dial(await admit(target.host, target.port, opts), target.port, PROXY_IDLE_TIMEOUT_MS);
   } catch (error) {
     return replyRaw(client, failureStatus(target.host, error));
   }
@@ -219,12 +241,29 @@ export function createProxy(options: ProxyOptions): HttpServer {
 }
 
 /** Forward every connection to one fixed target. No policy: the target is configuration. */
-export function createForwarder(target: { host: string; port: number }): Server {
+export function createForwarder(target: { host: string; port: number }, limits: { maxPerPeer?: number } = {}): Server {
+  const maxPerPeer = limits.maxPerPeer ?? MAX_CONNECTIONS_PER_PEER;
+  const perPeer = new Map<string, number>();
+
   const server = createTcpServer({ allowHalfOpen: true }, (client) => {
+    const peer = client.remoteAddress ?? 'unknown';
+    const held = perPeer.get(peer) ?? 0;
+    if (held >= maxPerPeer) {
+      logger.warn('Forward refused', { reason: 'too many connections from one peer' });
+      client.destroy();
+      return;
+    }
+    perPeer.set(peer, held + 1);
+    client.once('close', () => {
+      const left = (perPeer.get(peer) ?? 1) - 1;
+      if (left <= 0) perPeer.delete(peer);
+      else perPeer.set(peer, left);
+    });
+
     const early = (): void => void client.destroy();
     client.on('error', early);
-    client.setTimeout(IDLE_TIMEOUT_MS, early);
-    dial(target.host, target.port).then(
+    client.setTimeout(FORWARD_IDLE_TIMEOUT_MS, early);
+    dial(target.host, target.port, FORWARD_IDLE_TIMEOUT_MS).then(
       (upstream) => {
         if (client.destroyed) upstream.destroy();
         else splice(client, upstream);

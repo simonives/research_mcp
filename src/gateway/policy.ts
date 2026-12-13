@@ -6,13 +6,71 @@
  * cannot redirect the connection (DNS rebinding).
  */
 
-import { lookup as dnsLookup } from 'node:dns/promises';
+import { Resolver } from 'node:dns/promises';
 import { BlockList, isIP } from 'node:net';
 import { embeddedIpv4, isBlockedAddress } from '../lib/url-policy.js';
 
 export type Lookup = (host: string) => Promise<{ address: string; family: number }[]>;
 
-export const systemLookup: Lookup = (host) => dnsLookup(host, { all: true, verbatim: true });
+/** The part of a DNS resolver the lookup uses. */
+export interface DnsResolver {
+  resolve4(host: string): Promise<string[]>;
+  resolve6(host: string): Promise<string[]>;
+  cancel(): void;
+}
+
+/**
+ * A lookup over c-ares, not getaddrinfo. getaddrinfo runs on Node's small thread pool, where
+ * names whose servers never answer could pin every thread; c-ares is asynchronous and gives
+ * up after its own timeout. The number of lookups in flight is capped as well.
+ */
+export function createLookup(resolver: DnsResolver, opts: { maxInFlight?: number } = {}): Lookup {
+  const maxInFlight = opts.maxInFlight ?? 64;
+  let inFlight = 0;
+  return async (host) => {
+    if (inFlight >= maxInFlight) throw new Error('DNS is busy; try again shortly');
+    inFlight += 1;
+    try {
+      const [v4, v6] = await Promise.allSettled([resolver.resolve4(host), resolver.resolve6(host)]);
+      const found = [
+        ...(v4.status === 'fulfilled' ? v4.value.map((address) => ({ address, family: 4 })) : []),
+        ...(v6.status === 'fulfilled' ? v6.value.map((address) => ({ address, family: 6 })) : []),
+      ];
+      if (found.length) return found;
+      const reason = v4.status === 'rejected' ? v4.reason : v6.status === 'rejected' ? v6.reason : undefined;
+      throw reason instanceof Error ? reason : new Error(`no address for ${host}`);
+    } finally {
+      inFlight -= 1;
+    }
+  };
+}
+
+const DEFAULT_DNS_SERVERS = ['1.1.1.1', '9.9.9.9'];
+
+/**
+ * The resolvers the gateway asks, from EGRESS_DNS_SERVERS (comma-separated addresses).
+ * Unset, they are public ones: a page must not be able to learn which names the host's own
+ * resolver (the LAN's, or the tailnet's) answers. Throws on anything that is not an address.
+ */
+export function parseDnsServers(value: string | undefined): string[] {
+  const entries = (value ?? '').split(',').map((e) => e.trim()).filter(Boolean);
+  if (!entries.length) {
+    if ((value ?? '').trim()) throw new Error('EGRESS_DNS_SERVERS: no address given');
+    return [...DEFAULT_DNS_SERVERS];
+  }
+  for (const entry of entries) {
+    if (!isIP(entry)) throw new Error(`EGRESS_DNS_SERVERS: not an IP address: ${entry}`);
+  }
+  return entries;
+}
+
+function createSystemLookup(): Lookup {
+  const resolver = new Resolver({ timeout: 3_000, tries: 2 });
+  resolver.setServers(parseDnsServers(process.env['EGRESS_DNS_SERVERS']));
+  return createLookup(resolver);
+}
+
+export const systemLookup: Lookup = createSystemLookup();
 
 export const LOOKUP_TIMEOUT_MS = 5_000;
 
@@ -59,9 +117,28 @@ export function normaliseHost(host: string): string {
   return host.toLowerCase().replace(/^\[(.*)\]$/, '$1').replace(/\.+$/, '');
 }
 
-export function isAllowListed(host: string, allowHosts: string[]): boolean {
+/** An allow-list entry: `host`, `host:port`, or `[ipv6]:port`. Without a port, 80 and 443. */
+function parseAllowEntry(entry: string): { host: string; port?: number } {
+  const bracketed = /^\[(.+)\]:(\d{1,5})$/.exec(entry);
+  if (bracketed) return { host: normaliseHost(bracketed[1]!), port: Number(bracketed[2]) };
+  // More than one colon and no brackets is a bare IPv6 address.
+  const named = /^([^:]+):(\d{1,5})$/.exec(entry);
+  if (named) return { host: normaliseHost(named[1]!), port: Number(named[2]) };
+  return { host: normaliseHost(entry) };
+}
+
+/**
+ * Whether `host` (on `port`, if given) is on the allow-list. A bare entry covers ports 80 and
+ * 443; `host:port` covers that port alone. With no port the check is on the name.
+ */
+export function isAllowListed(host: string, allowHosts: string[], port?: number): boolean {
   const name = normaliseHost(host);
-  return allowHosts.some((allowed) => normaliseHost(allowed) === name);
+  return allowHosts.some((entry) => {
+    const allowed = parseAllowEntry(entry);
+    if (allowed.host !== name) return false;
+    if (port === undefined) return true;
+    return allowed.port === undefined ? port === 80 || port === 443 : allowed.port === port;
+  });
 }
 
 /**
@@ -73,7 +150,7 @@ export function isAllowListed(host: string, allowHosts: string[]): boolean {
  */
 export async function resolveAllowed(
   host: string,
-  opts: { allowHosts: string[]; lookup: Lookup; deny?: BlockList; lookupTimeoutMs?: number },
+  opts: { allowHosts: string[]; lookup: Lookup; deny?: BlockList; lookupTimeoutMs?: number; port?: number },
 ): Promise<string> {
   const name = normaliseHost(host);
   if (!name) throw new EgressRefused('empty host');
@@ -86,7 +163,7 @@ export async function resolveAllowed(
   const chosen = found.find((a) => a.family === 4) ?? found[0];
   if (!chosen) throw new EgressRefused('no address');
 
-  if (!isAllowListed(name, opts.allowHosts)) {
+  if (!isAllowListed(name, opts.allowHosts, opts.port)) {
     if (found.some((a) => isBlockedAddress(a.address))) throw new EgressRefused('local or private address');
     const { deny } = opts;
     if (deny && found.some((a) => isDenied(a.address, deny))) throw new EgressRefused('denied address');

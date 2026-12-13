@@ -6,8 +6,8 @@
 #   deploy/install.sh TAILNET_IPV4 PORT SECRETS_FILE [HOME_PUBLIC_IPV4]
 #
 # SECRETS_FILE holds KEY=value lines (no quotes), mode 600, outside the clone.
-# Set EGRESS_ALLOW_HOSTS (comma-separated) in the environment to let the server
-# reach services you run; each entry is reachable on any port.
+# Set EGRESS_ALLOW_HOSTS (comma-separated; `host` for ports 80 and 443, `host:port` for one port) in the environment to let the server
+# reach services you run. Entries skip the private-address and refused-address checks.
 set -euo pipefail
 
 die() {
@@ -42,8 +42,15 @@ case $allow_hosts in *[!A-Za-z0-9._:,-]*) die "EGRESS_ALLOW_HOSTS must be host n
 [[ -f $secrets ]] || die "no secrets file at $secrets"
 secrets=$(cd "$(dirname "$secrets")" && pwd)/$(basename "$secrets")
 case $secrets in *[!A-Za-z0-9._/-]*) die "the secrets file path may hold only letters, digits and . _ / -" ;; esac
-case $(ls -ld "$secrets") in ????------*) ;; *) die "the secrets file must not be readable by others (chmod 600)" ;; esac
-grep -q '^RESEARCH_MCP_API_KEY=.' "$secrets" || die "the secrets file does not set RESEARCH_MCP_API_KEY"
+case $(ls -ld "$secrets") in
+  ?????????+*) die "the secrets file has an access control list; remove it (setfacl -b) so only the owner can read it" ;;
+  ????------*) ;;
+  *) die "the secrets file must not be readable by others (chmod 600)" ;;
+esac
+api_key=$(sed -n 's/^RESEARCH_MCP_API_KEY=//p' "$secrets" | head -n 1)
+[[ -n $api_key ]] || die "the secrets file does not set RESEARCH_MCP_API_KEY"
+((${#api_key} >= 32)) || die "RESEARCH_MCP_API_KEY must be at least 32 characters; try: openssl rand -hex 32"
+unset api_key
 
 # The gateway refuses private addresses already. These are the public ones that
 # lead back here: the host's own, and for IPv6 its whole /64, which also covers
@@ -71,13 +78,16 @@ while read -r _ _ family cidr _; do
 done <<<"$addresses"
 deny_cidrs=$(IFS=,; echo "${deny[*]-}")
 
-[[ -n $home_ip ]] || echo "warning: no home public IPv4 given; behind NAT the server can still reach it" >&2
+if [[ -z $home_ip && ${EGRESS_NO_HOME_IP:-} != yes ]]; then
+  die "no home public IPv4 given. Behind NAT the server could reach this network through it. Pass it as the fourth argument, or set EGRESS_NO_HOME_IP=yes if the host has a public address of its own"
+fi
 [[ -n $deny_cidrs ]] || echo "warning: no public address found on this host; EGRESS_DENY_CIDRS is empty" >&2
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
 unit_dir=${XDG_CONFIG_HOME:-$HOME/.config}/containers/systemd
 
 podman build -t localhost/research-mcp:latest -f "$repo/deploy/Containerfile" "$repo"
+podman build --target gateway -t localhost/research-mcp-gateway:latest -f "$repo/deploy/Containerfile" "$repo"
 
 mkdir -p "$unit_dir"
 for template in "$repo"/deploy/quadlet/*.in; do
