@@ -137,6 +137,32 @@ interface BraveResponse {
   web?: { results?: BraveResult[] };
 }
 
+/** A Brave failure; `status` is the HTTP status, absent for network errors and timeouts. */
+class BraveError extends Error {
+  constructor(
+    message: string,
+    readonly status?: number,
+  ) {
+    super(message);
+  }
+
+  /** Quota, rate-limit, server and network failures are worth a fallback; a bad key or request is not. */
+  get transient(): boolean {
+    return this.status === undefined || this.status === 402 || this.status === 429 || this.status >= 500;
+  }
+}
+
+let lastBraveCall = 0;
+
+/** The free tier allows about one query a second; space calls so a burst waits instead of failing. */
+async function spaceBraveCalls(): Promise<void> {
+  const raw = Number(process.env['RESEARCH_MCP_BRAVE_MIN_INTERVAL_MS']);
+  const interval = Number.isFinite(raw) && raw >= 0 ? raw : 1_100;
+  const wait = lastBraveCall + interval - Date.now();
+  lastBraveCall = Date.now() + Math.max(wait, 0);
+  if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+}
+
 async function searchBrave(query: string, options: WebSearchOptions): Promise<WebResult[]> {
   const key = process.env['RESEARCH_MCP_BRAVE_KEY'];
   if (!key) throw new Error('Brave backend selected but RESEARCH_MCP_BRAVE_KEY is not set.');
@@ -145,10 +171,17 @@ async function searchBrave(query: string, options: WebSearchOptions): Promise<We
   const url = new URL('https://api.search.brave.com/res/v1/web/search');
   url.searchParams.set('q', q);
   url.searchParams.set('count', String(limit));
-  const res = await fetch(url.toString(), {
-    headers: { Accept: 'application/json', 'X-Subscription-Token': key },
-  });
-  if (!res.ok) throw new Error(`Brave Search API failed (HTTP ${res.status}).`);
+  await spaceBraveCalls();
+  let res: Response;
+  try {
+    res = await fetch(url.toString(), {
+      headers: { Accept: 'application/json', 'X-Subscription-Token': key },
+      signal: AbortSignal.timeout(20_000),
+    });
+  } catch (error) {
+    throw new BraveError(`Brave Search API unreachable (${error instanceof Error ? error.message : String(error)}).`);
+  }
+  if (!res.ok) throw new BraveError(`Brave Search API failed (HTTP ${res.status}).`, res.status);
   const data = (await res.json()) as BraveResponse;
   return (data.web?.results ?? [])
     .slice(0, limit)
@@ -160,7 +193,7 @@ async function searchBrave(query: string, options: WebSearchOptions): Promise<We
  * Resolve the active backend. Explicit env wins; otherwise prefer a configured
  * reliable backend (Brave key or SearXNG URL) over the best-effort scrape.
  */
-function selectedBackend(): 'duckduckgo' | 'searxng' | 'brave' {
+function selectedBackend(): SearchBackend {
   const explicit = process.env['RESEARCH_MCP_SEARCH_BACKEND'];
   if (explicit === 'searxng' || explicit === 'brave' || explicit === 'duckduckgo') return explicit;
   if (process.env['RESEARCH_MCP_BRAVE_KEY']) return 'brave';
@@ -168,15 +201,44 @@ function selectedBackend(): 'duckduckgo' | 'searxng' | 'brave' {
   return 'duckduckgo';
 }
 
-export async function webSearch(query: string, options: WebSearchOptions = {}): Promise<WebResult[]> {
+export type SearchBackend = 'duckduckgo' | 'searxng' | 'brave';
+
+export interface WebSearchOutcome {
+  results: WebResult[];
+  /** The backend that produced `results`. */
+  backend: SearchBackend;
+  /** Set when the configured backend failed and `backend` answered instead. */
+  fallbackFrom?: SearchBackend;
+  fallbackReason?: string;
+}
+
+/**
+ * Search with the configured backend. When Brave fails for a reason that is not the caller's
+ * configuration (quota, rate limit, server or network error), fall back to DuckDuckGo and say so.
+ */
+export async function webSearchWithInfo(query: string, options: WebSearchOptions = {}): Promise<WebSearchOutcome> {
   switch (selectedBackend()) {
     case 'brave':
-      return searchBrave(query, options);
+      try {
+        return { results: await searchBrave(query, options), backend: 'brave' };
+      } catch (error) {
+        if (!(error instanceof BraveError) || !error.transient) throw error;
+        return {
+          results: await searchDuckDuckGo(query, options),
+          backend: 'duckduckgo',
+          fallbackFrom: 'brave',
+          fallbackReason: error.message.replace(/\.$/, ''),
+        };
+      }
     case 'searxng':
-      return searchSearxng(query, options);
+      return { results: await searchSearxng(query, options), backend: 'searxng' };
     default:
-      return searchDuckDuckGo(query, options);
+      return { results: await searchDuckDuckGo(query, options), backend: 'duckduckgo' };
   }
+}
+
+export async function webSearch(query: string, options: WebSearchOptions = {}): Promise<WebResult[]> {
+  return (await webSearchWithInfo(query, options)).results;
 }
 
 /** Which backend is active, for diagnostics/messages. */

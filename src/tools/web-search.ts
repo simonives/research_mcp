@@ -9,7 +9,7 @@
 
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { webSearch, activeBackend, type Recency } from '../lib/connectors/websearch.js';
+import { webSearchWithInfo, activeBackend, type Recency } from '../lib/connectors/websearch.js';
 
 const inputSchema = {
   query: z.string().min(2).describe('The web search query.'),
@@ -24,6 +24,8 @@ const inputSchema = {
 const outputSchema = {
   query: z.string(),
   backend: z.string(),
+  fallbackFrom: z.string().optional(),
+  fallbackReason: z.string().optional(),
   count: z.number(),
   results: z.array(z.object({ title: z.string(), url: z.string(), snippet: z.string() })),
 };
@@ -45,20 +47,26 @@ export function registerWebSearchTool(server: McpServer): void {
     },
     async (args) => {
       try {
-        const results = await webSearch(args.query, {
+        const outcome = await webSearchWithInfo(args.query, {
           limit: args.limit,
           recency: args.recency as Recency,
           ...(args.site ? { site: args.site } : {}),
         });
 
+        const { results, backend } = outcome;
+        const fallback = outcome.fallbackFrom
+          ? { fallbackFrom: outcome.fallbackFrom, fallbackReason: outcome.fallbackReason ?? '' }
+          : {};
+        const notice = outcome.fallbackFrom ? `${outcome.fallbackReason}; these results are from DuckDuckGo.` : '';
+
         if (!results.length) {
           const hint =
-            activeBackend() === 'duckduckgo'
+            backend === 'duckduckgo'
               ? 'The keyless DuckDuckGo backend is often bot-blocked from a server. For reliable server-side search set RESEARCH_MCP_BRAVE_KEY (free tier) or RESEARCH_MCP_SEARXNG_URL. Otherwise use the assistant\'s own web search for discovery and pass the URLs to fetch-url.'
               : 'Try broader terms or drop the site filter.';
           return {
-            content: [{ type: 'text', text: `No web results for "${args.query}" (backend: ${activeBackend()}).\n\n${hint}` }],
-            structuredContent: { query: args.query, backend: activeBackend(), count: 0, results: [] },
+            content: [{ type: 'text', text: `${notice ? `${notice}\n\n` : ''}No web results for "${args.query}" (backend: ${backend}).\n\n${hint}` }],
+            structuredContent: { query: args.query, backend, ...fallback, count: 0, results: [] },
           };
         }
 
@@ -67,6 +75,7 @@ export function registerWebSearchTool(server: McpServer): void {
           .join('\n\n');
 
         const text = [
+          ...(notice ? [notice, ''] : []),
           `# Web search: "${args.query}"${args.site ? ` (site:${args.site})` : ''}`,
           `${results.length} result(s). Retrieve with fetch-url; weigh provenance with appraise-source.`,
           '',
@@ -75,7 +84,7 @@ export function registerWebSearchTool(server: McpServer): void {
 
         return {
           content: [{ type: 'text', text }],
-          structuredContent: { query: args.query, backend: activeBackend(), count: results.length, results },
+          structuredContent: { query: args.query, backend, ...fallback, count: results.length, results },
         };
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
