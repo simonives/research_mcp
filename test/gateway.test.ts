@@ -1,10 +1,10 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createServer as createHttpServer, request, type IncomingHttpHeaders, type OutgoingHttpHeaders, type RequestListener } from 'node:http';
 import { connect, createServer as createTcpServer, type AddressInfo, type Server, type Socket } from 'node:net';
 import { fileURLToPath } from 'node:url';
-import { resolveAllowed, type Lookup } from '../src/gateway/policy.js';
+import { parseDenyCidrs, resolveAllowed, type Lookup } from '../src/gateway/policy.js';
 import { createForwarder, createProxy } from '../src/gateway/proxy.js';
 import { isBlockedAddress } from '../src/lib/url-policy.js';
 
@@ -289,24 +289,167 @@ test('the forwarder closes the client when the target is down, and survives', as
   }
 });
 
-// Only failing configurations are spawned: a valid one would listen on every interface.
+test('isBlockedAddress blocks anything that is not an IP address', () => {
+  for (const ip of ['2606:4700::1%a%b', '2606:4700::1%a b', '2606:4700::1%']) {
+    assert.equal(isBlockedAddress(ip), true, ip);
+  }
+});
+
+const DENY = '93.184.215.0/24, 2606:4700::/32';
+
+test('resolveAllowed refuses any answer inside a denied range', async () => {
+  const answers: Record<string, string[]> = {
+    'v4.test': ['93.184.215.14'],
+    'v6.test': ['2606:4700:4700::1111'],
+    'mixed.test': ['1.1.1.1', '93.184.215.14'],
+    'mapped.test': ['::ffff:93.184.215.14'],
+    'nat64.test': ['64:ff9b::5db8:d70e'],
+    'zoned.test': ['2606:4700:4700::1111%eth0'],
+    'other.test': ['1.1.1.1'],
+  };
+  const lookup: Lookup = async (host) => (answers[host] ?? []).map((address) => ({ address, family: address.includes(':') ? 6 : 4 }));
+  const deny = parseDenyCidrs(DENY);
+  for (const host of ['v4.test', 'v6.test', 'mixed.test', 'mapped.test', 'nat64.test', 'zoned.test', '93.184.215.14']) {
+    await assert.rejects(resolveAllowed(host, { allowHosts: [], lookup, deny }), { name: 'EgressRefused' }, host);
+  }
+  assert.equal(await resolveAllowed('other.test', { allowHosts: [], lookup, deny }), '1.1.1.1');
+  assert.equal(await resolveAllowed('v4.test', { allowHosts: ['v4.test'], lookup, deny }), '93.184.215.14');
+});
+
+test('parseDenyCidrs accepts an empty list and rejects malformed entries', () => {
+  assert.equal(parseDenyCidrs('').rules.length, 0);
+  assert.equal(parseDenyCidrs(' 93.184.215.0/24 , ').rules.length, 1);
+  for (const entry of ['93.184.215.14', '93.184.215.0/33', '2606:4700::/129', '93.184.215.0/', '/24', 'host.test/24',
+    '93.184.215.0/24/1', '93.184.215.0/-1', '93.184.215.0/2x', 'fe80::%eth0/64', '93.184.215.0/24;1.1.1.0/24']) {
+    assert.throws(() => parseDenyCidrs(`1.1.1.0/24,${entry}`), /EGRESS_DENY_CIDRS/, entry);
+  }
+});
+
+test('a lookup that hangs is abandoned after 5 seconds', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let state = 'pending';
+  const result = resolveAllowed('slow.test', { allowHosts: [], lookup: () => new Promise(() => {}) }).then(
+    () => (state = 'resolved'),
+    (error: Error) => (state = error.message),
+  );
+  t.mock.timers.tick(4999);
+  await new Promise(setImmediate);
+  assert.equal(state, 'pending');
+  t.mock.timers.tick(1);
+  await new Promise(setImmediate);
+  assert.equal(state, 'DNS lookup timed out');
+  await result;
+});
+
+test('the proxy answers 502 when the lookup times out', { timeout: 5000 }, async (t) => {
+  const port = await listen(t, createProxy({ allowHosts: [], lookup: () => new Promise(() => {}), lookupTimeoutMs: 20 }));
+  assert.equal((await via(port, 'http://slow.test/')).status, 502);
+  const { status, socket } = await tunnel(port, 'slow.test:443');
+  socket.destroy();
+  assert.equal(status, 502);
+});
+
+test('both listeners cap concurrent connections', () => {
+  assert.equal(createProxy({ allowHosts: [] }).maxConnections, 256);
+  assert.equal(createForwarder({ host: '127.0.0.1', port: 1 }).maxConnections, 256);
+});
+
+/**
+ * Loaded into a spawned gateway: every listener binds 127.0.0.1 whatever was asked
+ * (the request is reported on stderr), and nothing may connect off this machine.
+ */
+const LOOPBACK_ONLY = `data:text/javascript,${encodeURIComponent(`
+  import { Server, Socket } from 'node:net';
+  const listen = Server.prototype.listen;
+  Server.prototype.listen = function (port, ...rest) {
+    const host = typeof rest[0] === 'string' ? rest[0] : undefined;
+    process.stderr.write('LISTEN ' + port + ' ' + (host ?? '*') + '\\n');
+    if (typeof rest[0] !== 'function') rest.shift();
+    return listen.call(this, port, '127.0.0.1', ...rest);
+  };
+  const connect = Socket.prototype.connect;
+  Socket.prototype.connect = function (...args) {
+    const first = Array.isArray(args[0]) ? args[0][0] : args[0];
+    const host = typeof first === 'object' ? first.host : args[1];
+    if (host && host !== '127.0.0.1') {
+      process.nextTick(() => this.destroy(new Error('non-loopback connect refused by the test')));
+      return this;
+    }
+    return connect.apply(this, args);
+  };
+`)}`;
+
+function gatewayArgs(env: Record<string, string>) {
+  return {
+    args: ['--import', 'tsx', '--import', LOOPBACK_ONLY, fileURLToPath(new URL('../src/gateway/main.ts', import.meta.url))],
+    options: {
+      cwd: fileURLToPath(new URL('..', import.meta.url)),
+      env: { PATH: process.env['PATH'], TMPDIR: process.env['TMPDIR'], ...env },
+    },
+  };
+}
+
 test('the gateway refuses to start with a missing or invalid configuration', () => {
-  const main = fileURLToPath(new URL('../src/gateway/main.ts', import.meta.url));
-  const cwd = fileURLToPath(new URL('..', import.meta.url));
+  const valid = { GATEWAY_LISTEN_PORT: '1', GATEWAY_TARGET: 'research:80' };
   for (const [env, expected] of [
     [{}, /GATEWAY_LISTEN_PORT/],
     [{ GATEWAY_LISTEN_PORT: '70000' }, /GATEWAY_LISTEN_PORT/],
     [{ GATEWAY_LISTEN_PORT: '1' }, /GATEWAY_TARGET/],
     [{ GATEWAY_LISTEN_PORT: '1', GATEWAY_TARGET: 'research' }, /GATEWAY_TARGET/],
-    [{ GATEWAY_LISTEN_PORT: '1', GATEWAY_TARGET: 'research:80', GATEWAY_PROXY_PORT: 'x' }, /GATEWAY_PROXY_PORT/],
-  ] as const) {
-    const run = spawnSync(process.execPath, ['--import', 'tsx', main], {
-      cwd,
-      env: { PATH: process.env['PATH'], TMPDIR: process.env['TMPDIR'], ...env },
-      encoding: 'utf8',
-      timeout: 20_000,
-    });
-    assert.equal(run.status, 1, JSON.stringify(env));
+    [{ ...valid, GATEWAY_PROXY_PORT: 'x' }, /GATEWAY_PROXY_PORT/],
+    [{ ...valid, EGRESS_DENY_CIDRS: '1.1.1.0/24,nonsense' }, /EGRESS_DENY_CIDRS/],
+  ] as [Record<string, string>, RegExp][]) {
+    const { args, options } = gatewayArgs(env);
+    const run = spawnSync(process.execPath, args, { ...options, encoding: 'utf8', timeout: 5000 });
+    assert.equal(run.status, 1, `${JSON.stringify(env)}: ${run.stderr}`);
     assert.match(run.stderr, expected);
+    assert.doesNotMatch(run.stderr, /LISTEN /);
   }
+});
+
+async function freePort(): Promise<number> {
+  const server = createTcpServer();
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const { port } = server.address() as AddressInfo;
+  await new Promise((done) => server.close(done));
+  return port;
+}
+
+/** Start the real entry point and wait until both listeners are up. Returns its stderr. */
+async function startGatewayProcess(t: TestContext, env: Record<string, string>): Promise<string> {
+  const { args, options } = gatewayArgs(env);
+  const child = spawn(process.execPath, args, { ...options, stdio: ['ignore', 'ignore', 'pipe'] });
+  t.after(() => void child.kill());
+  let log = '';
+  return new Promise((done, fail) => {
+    child.stderr.on('data', (chunk) => {
+      log += String(chunk);
+      if (log.includes('Egress proxy listening') && log.includes('Forwarder listening')) done(log);
+    });
+    child.on('exit', (code) => fail(new Error(`gateway exited ${code}: ${log}`)));
+  });
+}
+
+test('GATEWAY_PROXY_HOST binds the proxy only, and the deny list reaches it', { timeout: 15_000 }, async (t) => {
+  const [proxyPort, listenPort] = [await freePort(), await freePort()];
+  const log = await startGatewayProcess(t, {
+    GATEWAY_PROXY_HOST: '127.0.0.1',
+    GATEWAY_PROXY_PORT: String(proxyPort),
+    GATEWAY_LISTEN_PORT: String(listenPort),
+    GATEWAY_TARGET: 'research:80',
+    EGRESS_DENY_CIDRS: '1.1.1.0/24',
+  });
+  assert.match(log, new RegExp(`LISTEN ${proxyPort} 127\\.0\\.0\\.1\n`));
+  assert.match(log, new RegExp(`LISTEN ${listenPort} \\*\n`));
+  assert.equal((await via(proxyPort, 'http://1.1.1.1/')).status, 403);
+});
+
+test('without GATEWAY_PROXY_HOST the proxy listens on every interface', { timeout: 15_000 }, async (t) => {
+  const [proxyPort, listenPort] = [await freePort(), await freePort()];
+  const log = await startGatewayProcess(t, {
+    GATEWAY_PROXY_PORT: String(proxyPort),
+    GATEWAY_LISTEN_PORT: String(listenPort),
+    GATEWAY_TARGET: 'research:80',
+  });
+  assert.match(log, new RegExp(`LISTEN ${proxyPort} \\*\n`));
 });

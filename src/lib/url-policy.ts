@@ -62,14 +62,21 @@ function lowIpv4(ip: string): string {
   return [high >> 8, high & 0xff, low >> 8, low & 0xff].join('.');
 }
 
+/** The IPv4 destination carried by a mapped or NAT64 IPv6 address (without a zone), if any. */
+export function embeddedIpv4(ip: string): string | undefined {
+  return isIP(ip) === 6 && embeddedV4.check(ip, 'ipv6') ? lowIpv4(ip) : undefined;
+}
+
 /** True unless `ip` is a public unicast address. Anything that is not an IP is blocked. */
 export function isBlockedAddress(ip: string): boolean {
+  if (isIP(ip) === 0) return true; // the whole string, so a malformed zone cannot be stripped away
   const bare = ip.split('%')[0] ?? ''; // drop any IPv6 zone id
   const family = isIP(bare);
   if (family === 4 && bare !== ip) return true; // only IPv6 has zones
   if (family === 4) return blockedV4.check(bare, 'ipv4');
   if (family !== 6) return true;
-  if (embeddedV4.check(bare, 'ipv6')) return blockedV4.check(lowIpv4(bare), 'ipv4');
+  const v4 = embeddedIpv4(bare);
+  if (v4 !== undefined) return blockedV4.check(v4, 'ipv4');
   return !globalV6.check(bare, 'ipv6') || blockedGlobalV6.check(bare, 'ipv6');
 }
 

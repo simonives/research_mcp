@@ -12,13 +12,14 @@ import {
   type Server as HttpServer,
   type ServerResponse,
 } from 'node:http';
-import { connect, createServer as createTcpServer, type Server, type Socket } from 'node:net';
+import { connect, createServer as createTcpServer, type BlockList, type Server, type Socket } from 'node:net';
 import { pipeline, type Duplex } from 'node:stream';
 import { logger } from '../logger.js';
 import { EgressRefused, isAllowListed, resolveAllowed, systemLookup, type Lookup } from './policy.js';
 
 const CONNECT_TIMEOUT_MS = 30_000;
 const IDLE_TIMEOUT_MS = 10 * 60_000;
+const MAX_CONNECTIONS = 256; // per listener
 
 /** host:port, with IPv6 in brackets. Nothing else: no userinfo, path or zone id. */
 const AUTHORITY = /^(\[[0-9a-fA-F:.]+\]|[A-Za-z0-9._-]+):(\d{1,5})$/;
@@ -61,10 +62,14 @@ function dial(host: string, port: number): Promise<Socket> {
 export interface ProxyOptions {
   allowHosts: string[];
   lookup?: Lookup;
+  deny?: BlockList;
+  lookupTimeoutMs?: number;
 }
 
+type Options = ProxyOptions & { lookup: Lookup };
+
 /** Ports 80 and 443 only, unless the host is allow-listed. Returns the address to connect to. */
-async function admit(host: string, port: number, opts: Required<ProxyOptions>): Promise<string> {
+async function admit(host: string, port: number, opts: Options): Promise<string> {
   if (port !== 80 && port !== 443 && !isAllowListed(host, opts.allowHosts)) {
     throw new EgressRefused(`port ${port} not allowed`);
   }
@@ -122,7 +127,7 @@ function endToEnd(headers: IncomingHttpHeaders): OutgoingHttpHeaders {
 }
 
 /** An absolute-form request: `GET http://host/path`. Redirects go back to the client unfollowed. */
-async function forwardRequest(req: IncomingMessage, res: ServerResponse, opts: Required<ProxyOptions>): Promise<void> {
+async function forwardRequest(req: IncomingMessage, res: ServerResponse, opts: Options): Promise<void> {
   const url = URL.canParse(req.url ?? '') ? new URL(req.url!) : undefined;
   // HTTPS goes through CONNECT, never absolute-form.
   if (url?.protocol !== 'http:') return reply(res, 400);
@@ -171,7 +176,7 @@ async function forwardRequest(req: IncomingMessage, res: ServerResponse, opts: R
 }
 
 /** `CONNECT host:port`: an opaque tunnel, admitted by host and port. */
-async function tunnel(req: IncomingMessage, client: Duplex, head: Buffer, opts: Required<ProxyOptions>): Promise<void> {
+async function tunnel(req: IncomingMessage, client: Duplex, head: Buffer, opts: Options): Promise<void> {
   const target = parseAuthority(req.url ?? '');
   if (!target) return replyRaw(client, 400);
 
@@ -191,7 +196,7 @@ async function tunnel(req: IncomingMessage, client: Duplex, head: Buffer, opts: 
 }
 
 export function createProxy(options: ProxyOptions): HttpServer {
-  const opts: Required<ProxyOptions> = { lookup: systemLookup, ...options };
+  const opts: Options = { lookup: systemLookup, ...options };
 
   const server = createHttpServer((req, res) => {
     forwardRequest(req, res, opts).catch((error: unknown) => {
@@ -209,12 +214,13 @@ export function createProxy(options: ProxyOptions): HttpServer {
     });
   });
 
+  server.maxConnections = MAX_CONNECTIONS;
   return server;
 }
 
 /** Forward every connection to one fixed target. No policy: the target is configuration. */
 export function createForwarder(target: { host: string; port: number }): Server {
-  return createTcpServer({ allowHalfOpen: true }, (client) => {
+  const server = createTcpServer({ allowHalfOpen: true }, (client) => {
     const early = (): void => void client.destroy();
     client.on('error', early);
     client.setTimeout(IDLE_TIMEOUT_MS, early);
@@ -229,4 +235,6 @@ export function createForwarder(target: { host: string; port: number }): Server 
       },
     );
   });
+  server.maxConnections = MAX_CONNECTIONS;
+  return server;
 }

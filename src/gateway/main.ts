@@ -4,6 +4,7 @@
  */
 
 import { logger } from '../logger.js';
+import { parseDenyCidrs } from './policy.js';
 import { createForwarder, createProxy, parseAuthority } from './proxy.js';
 
 function port(name: string, fallback?: number): number {
@@ -22,8 +23,13 @@ function main(): void {
     .split(',')
     .map((host) => host.trim())
     .filter(Boolean);
+  const deny = parseDenyCidrs(process.env['EGRESS_DENY_CIDRS'] ?? '');
+  // Binds the proxy alone, so it can be kept off the gateway's outward network. Unset: every interface.
+  const proxyHost = process.env['GATEWAY_PROXY_HOST']?.trim() || undefined;
 
-  createProxy({ allowHosts }).listen(proxyPort, () => logger.info('Egress proxy listening', { allowHosts }));
+  createProxy({ allowHosts, deny }).listen(proxyPort, proxyHost, () =>
+    logger.info('Egress proxy listening', { allowHosts, denyRules: deny.rules.length }),
+  );
   createForwarder(target).listen(listenPort, () => logger.info('Forwarder listening'));
 }
 
