@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -71,4 +74,51 @@ test('stripAllowedTools removes the grant from frontmatter and nothing else', as
   assert.equal(stripAllowedTools(`---\nname: x\nallowed-tools: Bash(x:*)\ndescription: d\n---\n${body}`), `---\nname: x\ndescription: d\n---\n${body}`);
   assert.equal(stripAllowedTools(`---\nname: x\nallowed-tools:\n  - Bash\n- Read\n---\n${body}`), `---\nname: x\n---\n${body}`);
   assert.equal(stripAllowedTools(body), body);
+});
+
+test('assertCleanDestination allows clean paths and refuses uncommitted edits or git errors', async () => {
+  // @ts-expect-error: plain JavaScript script, no type declarations
+  const { assertCleanDestination } = (await import('../scripts/sync-skills.mjs')) as {
+    assertCleanDestination: (repoRoot: string, relDest: string) => void;
+  };
+  const dir = mkdtempSync(join(tmpdir(), 'sync-clean-'));
+  try {
+    execFileSync('git', ['init', '-q'], { cwd: dir });
+    assert.doesNotThrow(() => assertCleanDestination(dir, 'plugin/skills/sample'));
+    mkdirSync(join(dir, 'plugin/skills/sample'), { recursive: true });
+    writeFileSync(join(dir, 'plugin/skills/sample/SKILL.md'), 'edited\n');
+    assert.throws(() => assertCleanDestination(dir, 'plugin/skills/sample'), /uncommitted edits/);
+    assert.throws(() => assertCleanDestination(join(dir, 'missing-dir'), 'plugin/skills/sample'), /git status failed/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('diffDirs reports sanitised diffs and throws when git diff fails', async () => {
+  // @ts-expect-error: plain JavaScript script, no type declarations
+  const { diffDirs } = (await import('../scripts/sync-skills.mjs')) as {
+    diffDirs: (cwd: string, oldDir: string, newDir: string) => string;
+  };
+  const dir = mkdtempSync(join(tmpdir(), 'sync-diff-'));
+  try {
+    mkdirSync(join(dir, 'old'));
+    mkdirSync(join(dir, 'new'));
+    writeFileSync(join(dir, 'old/SKILL.md'), 'same\n');
+    writeFileSync(join(dir, 'new/SKILL.md'), 'same\n');
+    assert.equal(diffDirs(dir, 'old', 'new'), '');
+
+    writeFileSync(join(dir, 'new/SKILL.md'), '\x1b[31mchanged\x1b[0m\n');
+    const out = diffDirs(dir, 'old', 'new');
+    assert.match(out, /changed/);
+    assert.doesNotMatch(out, /\x1b/);
+
+    assert.throws(() => diffDirs(dir, 'old', 'does-not-exist'), /git diff failed/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('workflow skills pass optional Decision and Venue inputs to their tools', () => {
+  assert.match(read('plugin/skills/evidence-brief/SKILL.md'), /translate-to-practice.*decision/i);
+  assert.match(read('plugin/skills/peer-review-pass/SKILL.md'), /peer-review.*venue/i);
 });

@@ -13,43 +13,99 @@ import { logger } from './logger.js';
 import { createServer } from './server.js';
 
 const MAX_BODY_BYTES = 1024 * 1024;
+const CLOSE_GRACE_MS = 1_000;
 
 const digest = (value: string): Buffer => createHash('sha256').update(value).digest();
 
-/** An error response. The connection closes, so any unread body is dropped with it. */
-function reject(res: ServerResponse, status: number, message: string, headers: Record<string, string> = {}): void {
-  res.writeHead(status, { 'content-type': 'application/json', connection: 'close', ...headers });
-  res.end(JSON.stringify({ jsonrpc: '2.0', error: { code: status === 400 ? -32700 : -32000, message }, id: null }));
+/** An error response. Closes the connection and drops any unread body after a brief flush window. */
+function sendError(
+  req: IncomingMessage,
+  res: ServerResponse,
+  status: number,
+  message: string,
+  headers: Record<string, string> = {},
+): void {
+  // `connection: close` makes Node close the socket as soon as the response is written. With body
+  // still unread that resets the connection and the client can lose the response, so in that case
+  // the header is left off and the socket is destroyed after the grace period below.
+  res.writeHead(status, {
+    'content-type': 'application/json',
+    ...(req.complete ? { connection: 'close' } : {}),
+    ...headers,
+  });
+  res.end(
+    JSON.stringify({ jsonrpc: '2.0', error: { code: status === 400 ? -32700 : -32000, message }, id: null }),
+    () => {
+      if (req.complete || !res.socket || res.socket.destroyed) return;
+      const socket = res.socket;
+      const timer = setTimeout(() => socket.destroy(), CLOSE_GRACE_MS);
+      timer.unref();
+      socket.once('close', () => clearTimeout(timer));
+    },
+  );
 }
 
-/** The request body, or undefined if it is over the limit. An oversized body is drained, not kept. */
-async function readBody(req: IncomingMessage): Promise<string | undefined> {
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of req as AsyncIterable<Buffer>) {
-    size += chunk.length;
-    if (size <= MAX_BODY_BYTES) chunks.push(chunk);
+/** The request body, or undefined if it exceeds MAX_BODY_BYTES. Stops reading as soon as the limit is passed. */
+function readBody(req: IncomingMessage): Promise<string | undefined> {
+  const declared = Number(req.headers['content-length']);
+  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) {
+    req.pause();
+    return Promise.resolve(undefined);
   }
-  return size > MAX_BODY_BYTES ? undefined : Buffer.concat(chunks).toString('utf8');
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let settled = false;
+    const finish = (action: () => void): void => {
+      if (settled) return;
+      settled = true;
+      req.off('data', onData);
+      req.off('end', onEnd);
+      req.off('error', onError);
+      req.off('close', onClose);
+      action();
+    };
+    const onData = (chunk: Buffer | string): void => {
+      const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+      size += buf.length;
+      if (size > MAX_BODY_BYTES) {
+        req.pause();
+        finish(() => resolve(undefined));
+        return;
+      }
+      chunks.push(buf);
+    };
+    const onEnd = (): void => finish(() => resolve(Buffer.concat(chunks).toString('utf8')));
+    const onError = (error: Error): void => finish(() => reject(error));
+    const onClose = (): void => {
+      if (!req.complete) finish(() => reject(new Error('Request aborted')));
+    };
+    req.on('data', onData);
+    req.on('end', onEnd);
+    req.on('error', onError);
+    req.on('close', onClose);
+  });
 }
 
 async function handle(req: IncomingMessage, res: ServerResponse, expected: Buffer): Promise<void> {
-  if (req.url?.split('?')[0] !== '/mcp') return reject(res, 404, 'Not found');
+  if (req.url?.split('?')[0] !== '/mcp') return sendError(req, res, 404, 'Not found');
 
   const key = req.headers['x-api-key'];
-  if (typeof key !== 'string' || !timingSafeEqual(digest(key), expected)) return reject(res, 401, 'Unauthorised');
+  if (typeof key !== 'string' || !timingSafeEqual(digest(key), expected)) {
+    return sendError(req, res, 401, 'Unauthorised');
+  }
 
   // Stateless: there is no session to stream from or to delete.
-  if (req.method !== 'POST') return reject(res, 405, 'Method not allowed', { allow: 'POST' });
+  if (req.method !== 'POST') return sendError(req, res, 405, 'Method not allowed', { allow: 'POST' });
 
   const raw = await readBody(req);
-  if (raw === undefined) return reject(res, 413, 'Request body too large');
+  if (raw === undefined) return sendError(req, res, 413, 'Request body too large');
 
   let body: unknown;
   try {
     body = JSON.parse(raw);
   } catch {
-    return reject(res, 400, 'Parse error');
+    return sendError(req, res, 400, 'Parse error');
   }
 
   const server = createServer('server');
@@ -72,7 +128,7 @@ export async function startHttp(opts: { apiKey: string; port: number; host: stri
     handle(req, res, expected).catch((error: unknown) => {
       logger.error('HTTP request failed', error instanceof Error ? error.message : String(error));
       if (res.headersSent) res.destroy();
-      else reject(res, 500, 'Internal server error');
+      else sendError(req, res, 500, 'Internal server error');
     });
   });
 

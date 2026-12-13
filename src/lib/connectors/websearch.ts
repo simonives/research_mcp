@@ -36,11 +36,20 @@ export interface WebSearchOptions {
 const DF: Record<Recency, string> = { any: '', day: 'd', week: 'w', month: 'm', year: 'y' };
 
 async function curlText(url: string): Promise<string> {
-  const { stdout } = await run(
-    'curl',
-    ['--silent', '--show-error', '--location', '--compressed', '--user-agent', UA, '--max-time', '20', '--', url],
-    { allowNonZeroExit: true, timeoutMs: 25_000 },
-  );
+  const proxy = process.env['RESEARCH_MCP_PROXY'];
+  const args = [
+    '--silent',
+    '--show-error',
+    '--location',
+    '--compressed',
+    '--user-agent',
+    UA,
+    '--max-time',
+    '20',
+  ];
+  if (proxy) args.push('--proxy', proxy, '--noproxy', '');
+  args.push('--', url);
+  const { stdout } = await run('curl', args, { allowNonZeroExit: true, timeoutMs: 25_000 });
   return stdout;
 }
 

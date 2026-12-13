@@ -138,7 +138,7 @@ export const STUDY_DESIGNS: Record<string, StudyDesign> = {
     answers: 'How accurately can outcomes be predicted from predictors?',
     strengths: ['Directly decision-relevant', 'Quantifies discrimination/calibration'],
     limitations: ['Overfitting', 'Needs external validation', 'Prediction ≠ causation'],
-    keyValidityConcerns: ['Overfitting / optimism', 'Calibration drift', 'Lack of external validation (see TRIPOD)'],
+    keyValidityConcerns: ['Overfitting / optimism', 'Calibration drift', 'Lack of external validation (see TRIPOD+AI)'],
   },
   'qualitative': {
     id: 'qualitative',

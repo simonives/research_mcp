@@ -47,10 +47,11 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_BUFFER = 32 * 1024 * 1024;
 
 /**
- * Prepended to every curl call: http(s) only, including after redirects, and no
- * glob expansion (it would turn `{a,b}` in a checked URL into other hosts).
+ * Prepended to every curl call: ignore rc files (-q must come first), http(s)
+ * only including after redirects, and no glob expansion (it would turn `{a,b}`
+ * in a checked URL into other hosts).
  */
-const CURL_GUARD_ARGS = ['--proto', '=http,https', '--proto-redir', '=http,https', '--globoff'];
+const CURL_GUARD_ARGS = ['-q', '--proto', '=http,https', '--proto-redir', '=http,https', '--globoff'];
 
 function isAllowed(binary: string): binary is AllowedBinary {
   return (ALLOWED_BINARIES as readonly string[]).includes(binary);
@@ -76,6 +77,7 @@ function execGroup(
     const chunks: Record<keyof Output, Buffer[]> = { stdout: [], stderr: [] };
     let size = 0;
     let killed = false;
+    let overflow = false;
     let spawnError: Error | undefined;
 
     const killGroup = (): void => {
@@ -86,22 +88,24 @@ function execGroup(
         // The group has already gone.
       }
     };
-    const stop = (): void => {
-      killed = true;
+    const stop = (isOverflow = false): void => {
+      if (isOverflow) overflow = true;
+      else killed = true;
       killGroup();
       // Anything that left the group must not keep the pipes, and so this call, open.
       child.stdout.destroy();
       child.stderr.destroy();
     };
 
-    const timer = setTimeout(stop, limits.timeoutMs);
-    limits.signal?.addEventListener('abort', stop);
+    const timer = setTimeout(() => stop(), limits.timeoutMs);
+    const onAbort = (): void => stop();
+    limits.signal?.addEventListener('abort', onAbort);
     if (limits.signal?.aborted) stop();
 
     for (const name of ['stdout', 'stderr'] as const) {
       child[name].on('data', (chunk: Buffer) => {
         size += chunk.length;
-        if (size > limits.maxBuffer) stop();
+        if (size > limits.maxBuffer) stop(true);
         else chunks[name].push(chunk);
       });
     }
@@ -109,13 +113,20 @@ function execGroup(
     child.on('exit', killGroup);
     child.on('close', (code) => {
       clearTimeout(timer);
-      limits.signal?.removeEventListener('abort', stop);
+      limits.signal?.removeEventListener('abort', onAbort);
       const output: Output = {
         stdout: Buffer.concat(chunks.stdout).toString('utf8'),
         stderr: Buffer.concat(chunks.stderr).toString('utf8'),
       };
       if (spawnError) reject(spawnError);
-      else if (code === 0 && !killed) resolve(output);
+      else if (overflow) {
+        reject(
+          Object.assign(new Error(`${binary} maxBuffer length exceeded`), output, {
+            code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER',
+            killed: false,
+          }),
+        );
+      } else if (code === 0 && !killed) resolve(output);
       else reject(Object.assign(new Error(`${binary} exited with ${String(code)}`), output, { code, killed }));
     });
   });
@@ -168,6 +179,10 @@ export async function run(
     // Timeout / killed process.
     if (err.killed) {
       throw new Error(`'${binary}' timed out after ${timeoutMs}ms`);
+    }
+
+    if (err.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
+      throw new Error(`'${binary}' output exceeded the ${maxBuffer} byte buffer limit`);
     }
 
     const exitCode = typeof err.code === 'number' ? err.code : null;

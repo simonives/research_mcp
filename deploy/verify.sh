@@ -63,6 +63,46 @@ for flag in --solve-cloudflare --proxy --timeout; do
   if [[ $help == *"$flag"* ]]; then pass "stealthy-fetch has $flag"; else fail "stealthy-fetch lacks $flag"; fi
 done
 
+echo "== hardening"
+for name in "$server" "$gateway"; do
+  uid=$(podman exec "$name" id -u 2>/dev/null)
+  if [[ $uid =~ ^[0-9]+$ ]] && ((10#$uid != 0)); then
+    pass "$name runs as non-root (uid $uid)"
+  else
+    fail "$name runs as root or uid unreadable (got '$uid')"
+  fi
+
+  expect "$name has read-only root" true \
+    "$(podman inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$name" 2>/dev/null)"
+
+  proc_status=$(podman exec "$name" cat /proc/1/status 2>/dev/null)
+  expect "$name drops all capabilities" 0000000000000000 \
+    "$(awk '/^CapEff:/ {print $2}' <<<"$proc_status")"
+  expect "$name sets no-new-privileges" 1 \
+    "$(awk '/^NoNewPrivs:/ {print $2}' <<<"$proc_status")"
+
+  mem=$(podman inspect -f '{{.HostConfig.Memory}}' "$name" 2>/dev/null)
+  if [[ $mem =~ ^[0-9]+$ ]] && ((10#$mem > 0)); then
+    pass "$name has a memory limit ($mem bytes)"
+  else
+    fail "$name has no memory limit (got '$mem')"
+  fi
+
+  pids=$(podman inspect -f '{{.HostConfig.PidsLimit}}' "$name" 2>/dev/null)
+  if [[ $pids =~ ^[0-9]+$ ]] && ((10#$pids > 0)); then
+    pass "$name has a PID limit ($pids)"
+  else
+    fail "$name has no PID limit (got '$pids')"
+  fi
+done
+
+gateway_ports=$(podman inspect -f '{{range $k, $v := .NetworkSettings.Ports}}{{range $v}}{{.HostIp}}:{{.HostPort}} {{end}}{{end}}' "$gateway" 2>/dev/null)
+expect "gateway publishes only $1:$2" "$1:$2" "${gateway_ports% }"
+server_ports=$(podman inspect -f '{{range $k, $v := .NetworkSettings.Ports}}{{range $v}}{{.HostIp}}:{{.HostPort}} {{end}}{{end}}' "$server" 2>/dev/null)
+expect "server publishes no ports" "" "${server_ports% }"
+server_nets=$(podman inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$server" 2>/dev/null)
+expect "server is attached only to research-internal" "research-internal" "${server_nets% }"
+
 echo "== network"
 expect "server fetches through the proxy" 200 \
   "$(in_server curl -sS --max-time 30 --proxy "$proxy" -o /dev/null -w '%{http_code}' https://example.com 2>&1)"

@@ -114,6 +114,26 @@ test('a body over 1 MiB is 413, declared or chunked', async () => {
   assert.equal((await post(chunked)).status, 413);
 });
 
+test('an oversized chunked body gets 413 without draining to EOF', { timeout: 5_000 }, async () => {
+  const chunk = new Uint8Array(64 * 1024);
+  const cap = 32 * 1024 * 1024;
+  let pulled = 0;
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (pulled >= cap) {
+        controller.close();
+        return;
+      }
+      pulled += chunk.length;
+      controller.enqueue(chunk);
+    },
+  });
+  const response = await post(stream);
+  assert.equal(response.status, 413);
+  await response.arrayBuffer();
+  assert.ok(pulled < cap, `expected server to stop before draining ${cap} bytes (pulled ${pulled})`);
+});
+
 test('a body that is not JSON is 400', async () => {
   assert.equal((await post('{nope')).status, 400);
 });

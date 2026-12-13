@@ -18,7 +18,7 @@ Be rigorous but time-boxed. State the limits of a rapid review (it trades compre
 1. **Gather.** Call `search-literature` (favour recent reviews and highly cited work) to find the best sources; use `fetch-paper` or `extract-from-pdf` for full text where needed.
 2. **Weight.** Call `appraise-evidence` on the key sources; prioritise the strongest evidence and note the weak.
 3. **Synthesise.** Call `synthesise-evidence` (review_type: rapid) for a concise, honest synthesis with a certainty judgement.
-4. **Translate.** Call `translate-to-practice` with the chosen audience to produce the brief.
+4. **Translate.** Call `translate-to-practice` with the chosen audience and decision (if given) to produce the brief.
 
 ## Deliverable
 

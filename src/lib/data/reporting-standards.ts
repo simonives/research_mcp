@@ -116,7 +116,7 @@ export const REPORTING_STANDARDS: Record<string, ReportingStandard> = {
         section: 'Discussion',
         items: [
           'Interpretation balancing benefits and harms against other evidence',
-          'Limitations: bias, imprecision, generalisability, multiplicity',
+          'Limitations: bias, imprecision, generalisability, multiplicity (if relevant)',
         ],
       },
     ],

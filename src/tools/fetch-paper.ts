@@ -6,6 +6,7 @@
  * the fetch-url retrieval ladder and in-process PDF parsing.
  */
 
+import { rm } from 'node:fs/promises';
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { getWork, searchWorks, type Work } from '../lib/connectors/openalex.js';
@@ -100,8 +101,10 @@ export function registerFetchPaperTool(server: McpServer): void {
               : 'Set RESEARCH_MCP_CONTACT to enable the Unpaywall OA resolver, or use the DOI/links above.';
             sections.push(`\n---\n\n*Full text not openly available. ${tip}*`);
           } else {
+            let downloaded: string | undefined;
             try {
               const fetched = await fetchUrl(oaUrl);
+              downloaded = fetched.savedPath;
               if (fetched.kind === 'pdf' && fetched.savedPath) {
                 const pdf = await extractPdfText(fetched.savedPath);
                 let text = pdf.text;
@@ -121,6 +124,8 @@ export function registerFetchPaperTool(server: McpServer): void {
               }
             } catch (e) {
               sections.push(`\n---\n\n*Could not retrieve full text: ${(e as Error).message}. The metadata and OA link above still apply.*`);
+            } finally {
+              if (downloaded) await rm(downloaded, { force: true });
             }
           }
         }

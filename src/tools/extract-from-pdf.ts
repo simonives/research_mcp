@@ -22,7 +22,7 @@ const PROFILES = {
   local: {
     source: 'A local file path to a PDF.',
     description:
-      "Extract text from a PDF on this machine for appraisal or data extraction. Accepts a local file path only; for a URL use the research-server server. Returns the extracted text in-process — no external converters required.",
+      'Extract text from a PDF on this machine for appraisal or data extraction. Accepts a local file path only; for a URL use the research server. Returns the extracted text in-process, with no external converters required.',
   },
 };
 
@@ -90,7 +90,7 @@ export function registerExtractFromPdfTool(server: McpServer, profile: Profile):
           provenance = `URL: ${fetched.finalUrl} (via ${fetched.method})`;
         } else if (hasScheme(args.source)) {
           throw new Error(
-            'The local profile reads local file paths only. For a URL, use extract-from-pdf on the research-server server.',
+            'The local profile reads local file paths only. For a URL, use extract-from-pdf on the research server.',
           );
         } else if (!(await stat(args.source)).isFile()) {
           // A device or pipe would hang or exhaust memory when read.

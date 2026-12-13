@@ -94,7 +94,14 @@ for template in "$repo"/deploy/quadlet/*.in; do
 done
 
 systemctl --user daemon-reload
-systemctl --user restart research-gateway.service research.service
+if ! systemctl --user restart research-gateway.service research.service; then
+  die "failed to start services; check logs with: journalctl --user -u research-gateway.service -u research.service"
+fi
 
-echo "Installed. To start at boot without a login: loginctl enable-linger"
+linger=$(loginctl show-user "${USER:-$(id -un)}" -p Linger --value 2>/dev/null || true)
+if [[ $linger != yes ]]; then
+  echo "warning: user lingering is off (or could not be checked); services will not start at boot without a login. Run: loginctl enable-linger" >&2
+fi
+
+echo "Installed."
 echo "Check it: $repo/deploy/verify.sh $tailnet_ip $port"

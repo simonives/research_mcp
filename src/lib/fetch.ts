@@ -171,6 +171,7 @@ const fetchWithCurl: Rung = (url, opts) =>
 const fetchWithWget: Rung = (url, opts) =>
   withBodyPath(async (bodyPath) => {
     const args = [
+      '--no-config',
       '--quiet',
       '--output-document',
       bodyPath,
@@ -250,7 +251,7 @@ const fetchWithChrome: Rung = (url, opts) =>
     const left = (): number => Math.max(1, endAt - Date.now());
     const browser = await chromium.launch({ ...chromiumLaunchOptions(opts.proxy), timeout: left() });
     // Reading the page has no timeout of its own; closing the browser ends it.
-    const giveUp = setTimeout(() => void browser.close(), left() + 5_000);
+    const giveUp = setTimeout(() => void browser.close().catch(() => {}), left() + 5_000);
     try {
       const context = await browser.newContext({ userAgent: opts.userAgent });
       const page = await context.newPage();
@@ -266,7 +267,7 @@ const fetchWithChrome: Rung = (url, opts) =>
       });
     } finally {
       clearTimeout(giveUp);
-      await browser.close();
+      await browser.close().catch(() => {});
     }
   }, opts.deadlineAt - Date.now() - CHROME_NEEDS_MS);
 

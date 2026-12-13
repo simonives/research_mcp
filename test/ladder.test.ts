@@ -12,6 +12,7 @@ import { chromiumLaunchOptions, fetchUrl, type RungOptions, type Rungs } from '.
 import { cacheDir, evictCache, withBrowserSlot } from '../src/lib/limits.js';
 import { fetchWithScrapling, runScrapling } from '../src/lib/scrapling.js';
 import { run } from '../src/lib/shell.js';
+import { webSearch } from '../src/lib/connectors/websearch.js';
 import { createServer as createMcpServer } from '../src/server.js';
 import type { RetrievalMethod } from '../src/lib/types.js';
 
@@ -44,6 +45,12 @@ const proxy = createServer((req, res) => {
   }
   if (req.url?.endsWith('.bin')) {
     res.writeHead(200, { 'content-type': 'application/octet-stream' }).end(Buffer.alloc(64));
+    return;
+  }
+  if (req.url?.includes('/search?')) {
+    res
+      .writeHead(200, { 'content-type': 'application/json' })
+      .end(JSON.stringify({ results: [{ title: 'Result', url: 'https://example.com', content: 'Snippet' }] }));
     return;
   }
   if (req.url?.endsWith('.pdf')) {
@@ -373,6 +380,32 @@ test('a killGroup run collects output and exit codes as before', async () => {
     });
     await assert.rejects(run('scrapling', ['3'], { killGroup: true }), /failed \(code 3\): err/);
   });
+});
+
+test('a killGroup run that overflows maxBuffer reports a buffer limit, not a timeout', async () => {
+  const script = `process.stdout.write('x'.repeat(2048));`;
+  await withFakeScrapling(script, async () => {
+    await assert.rejects(run('scrapling', [], { killGroup: true, maxBuffer: 512, timeoutMs: 5_000 }), /buffer limit/);
+  });
+});
+
+test('webSearch curl backend goes through RESEARCH_MCP_PROXY even when NO_PROXY is set', async () => {
+  process.env['RESEARCH_MCP_PROXY'] = proxyUrl;
+  process.env['RESEARCH_MCP_SEARCH_BACKEND'] = 'searxng';
+  process.env['RESEARCH_MCP_SEARXNG_URL'] = 'http://nonexistent.invalid';
+  process.env['NO_PROXY'] = process.env['no_proxy'] = '*';
+  try {
+    const results = await webSearch('test query');
+    assert.equal(proxied.length, 1);
+    assert.match(proxied[0] ?? '', /^http:\/\/nonexistent\.invalid\/search\?/);
+    assert.equal(results.length, 1);
+    assert.equal(results[0]?.url, 'https://example.com');
+  } finally {
+    delete process.env['RESEARCH_MCP_SEARCH_BACKEND'];
+    delete process.env['RESEARCH_MCP_SEARXNG_URL'];
+    delete process.env['NO_PROXY'];
+    delete process.env['no_proxy'];
+  }
 });
 
 test('fetchWithScrapling returns what the CLI wrote', async () => {

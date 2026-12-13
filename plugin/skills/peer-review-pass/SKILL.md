@@ -15,7 +15,7 @@ description: Use when reviewing a manuscript or draft. Produces a full, construc
 
 Produce a thorough, constructive review using the research_mcp tools. Every criticism is specific, fair and paired with a path to fix it. An unpublished manuscript is confidential: do not put its text into a search query.
 
-1. **Structured review.** Call `peer-review` with the manuscript and study type for the reviewer-report skeleton.
+1. **Structured review.** Call `peer-review` with the manuscript, study type and venue (if given) for the reviewer-report skeleton.
 2. **Risk of bias.** Call `appraise-evidence` to substantiate the methodological critique.
 3. **Reporting.** Call `check-reporting` to produce the itemised gaps against the reporting standard.
 4. **Ethics.** Call `assess-ethics` to check ethical conduct and disclosures (including any AI use).

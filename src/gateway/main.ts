@@ -27,10 +27,20 @@ function main(): void {
   // Binds the proxy alone, so it can be kept off the gateway's outward network. Unset: every interface.
   const proxyHost = process.env['GATEWAY_PROXY_HOST']?.trim() || undefined;
 
-  createProxy({ allowHosts, deny }).listen(proxyPort, proxyHost, () =>
+  const onListenError = (label: string) => (error: Error): void => {
+    logger.error(`${label} failed to listen`, error.message);
+    process.exit(1);
+  };
+
+  const proxy = createProxy({ allowHosts, deny });
+  proxy.on('error', onListenError('Egress proxy'));
+  proxy.listen(proxyPort, proxyHost, () =>
     logger.info('Egress proxy listening', { allowHosts, denyRules: deny.rules.length }),
   );
-  createForwarder(target).listen(listenPort, () => logger.info('Forwarder listening'));
+
+  const forwarder = createForwarder(target);
+  forwarder.on('error', onListenError('Forwarder'));
+  forwarder.listen(listenPort, () => logger.info('Forwarder listening'));
 }
 
 try {
