@@ -21,7 +21,7 @@ import { logger } from '../logger.js';
 const execFileAsync = promisify(execFile);
 
 /** Binaries this server is permitted to invoke. */
-export const ALLOWED_BINARIES = ['curl', 'wget', 'git', 'rg'] as const;
+export const ALLOWED_BINARIES = ['curl', 'wget'] as const;
 export type AllowedBinary = (typeof ALLOWED_BINARIES)[number];
 
 export interface RunOptions {
@@ -42,6 +42,12 @@ export interface RunResult {
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_BUFFER = 32 * 1024 * 1024;
+
+/**
+ * Prepended to every curl call: http(s) only, including after redirects, and no
+ * glob expansion (it would turn `{a,b}` in a checked URL into other hosts).
+ */
+const CURL_GUARD_ARGS = ['--proto', '=http,https', '--proto-redir', '=http,https', '--globoff'];
 
 function isAllowed(binary: string): binary is AllowedBinary {
   return (ALLOWED_BINARIES as readonly string[]).includes(binary);
@@ -65,10 +71,11 @@ export async function run(
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const maxBuffer = options.maxBuffer ?? DEFAULT_MAX_BUFFER;
 
-  logger.debug('shell.run', { binary, args });
+  const argv = binary === 'curl' ? [...CURL_GUARD_ARGS, ...args] : args;
+  logger.debug('shell.run', { binary, args: argv });
 
   try {
-    const { stdout, stderr } = await execFileAsync(binary, args, {
+    const { stdout, stderr } = await execFileAsync(binary, argv, {
       timeout: timeoutMs,
       maxBuffer,
       windowsHide: true,

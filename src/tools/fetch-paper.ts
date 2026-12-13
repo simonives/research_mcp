@@ -96,8 +96,8 @@ export function registerFetchPaperTool(server: McpServer): void {
         if (args.include_full_text) {
           if (!oaUrl) {
             const tip = unpaywallConfigured()
-              ? 'Use the DOI/links above, or supply a cookie_file to fetch-url for entitled access.'
-              : 'Set RESEARCH_MCP_CONTACT to enable the Unpaywall OA resolver, use the DOI/links above, or supply a cookie_file to fetch-url for entitled access.';
+              ? 'Use the DOI/links above.'
+              : 'Set RESEARCH_MCP_CONTACT to enable the Unpaywall OA resolver, or use the DOI/links above.';
             sections.push(`\n---\n\n*Full text not openly available. ${tip}*`);
           } else {
             try {
@@ -112,7 +112,7 @@ export function registerFetchPaperTool(server: McpServer): void {
                 const blocked = /cf_chl|just a moment|enable javascript and cookies|checking your browser/i.test(text);
                 if (blocked || text.trim().length < 400) {
                   sections.push(
-                    `\n---\n\n*Full text could not be extracted server-side (the source is bot-walled or rendered client-side). Open the OA link above, supply a \`cookie_file\` to fetch-url for entitled access, or install Playwright to enable the headless-browser tier.*`,
+                    `\n---\n\n*Full text could not be extracted server-side (the source is bot-walled or rendered client-side). Open the OA link above, or install Playwright to enable the headless-browser tier.*`,
                   );
                 } else {
                   if (text.length > CONTENT_CHAR_LIMIT) text = text.slice(0, CONTENT_CHAR_LIMIT) + '\n…[truncated]';

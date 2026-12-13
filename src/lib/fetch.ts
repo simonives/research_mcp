@@ -20,6 +20,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { run } from './shell.js';
 import { extractFromFile, normaliseContentType } from './extract.js';
+import { assertPublicWebUrl } from './url-policy.js';
 import { logger } from '../logger.js';
 import type { ContentKind, FetchResult, RawFetch, RetrievalMethod } from './types.js';
 
@@ -37,8 +38,6 @@ const THIN_CONTENT_THRESHOLD = 500;
 export interface FetchOptions {
   timeoutMs?: number;
   userAgent?: string;
-  /** Path to a Netscape-format cookie jar for session-gated content. */
-  cookieFile?: string;
   /** Force a specific strategy; 'auto' runs the full ladder. */
   method?: 'auto' | 'curl' | 'wget' | 'chrome';
   maxBytes?: number;
@@ -53,18 +52,6 @@ async function ensureCacheDir(): Promise<void> {
 
 function tmpBodyPath(): string {
   return join(CACHE_DIR, `body-${randomUUID()}`);
-}
-
-function assertSupportedScheme(url: string): void {
-  let parsed: URL;
-  try {
-    parsed = new URL(url);
-  } catch {
-    throw new Error(`Invalid URL: ${url}`);
-  }
-  if (!['http:', 'https:', 'file:'].includes(parsed.protocol)) {
-    throw new Error(`Unsupported URL scheme '${parsed.protocol}' (allowed: http, https, file)`);
-  }
 }
 
 /** Sniff a content type from the first bytes when the fetcher didn't report one. */
@@ -115,7 +102,6 @@ async function fetchWithCurl(url: string, opts: Required<FetchOptions>): Promise
     '--max-filesize',
     String(opts.maxBytes),
   ];
-  if (opts.cookieFile) args.push('--cookie', opts.cookieFile);
   args.push('--output', bodyPath);
   args.push('--write-out', '%{http_code}\n%{content_type}\n%{url_effective}');
   args.push('--', url);
@@ -150,7 +136,6 @@ async function fetchWithWget(url: string, opts: Required<FetchOptions>): Promise
     '--tries=2',
     '--compression=auto',
   ];
-  if (opts.cookieFile) args.push('--load-cookies', opts.cookieFile);
   args.push('--', url);
 
   await run('wget', args, { timeoutMs: opts.timeoutMs + 5_000, allowNonZeroExit: true });
@@ -212,14 +197,14 @@ async function persistBinary(raw: RawFetch, url: string): Promise<string> {
   return dest;
 }
 
-export async function fetchUrl(url: string, options: FetchOptions = {}): Promise<FetchResult> {
-  assertSupportedScheme(url);
+export async function fetchUrl(rawUrl: string, options: FetchOptions = {}): Promise<FetchResult> {
+  // Every strategy gets the parsed form, so it reaches the host that was checked.
+  const url = assertPublicWebUrl(rawUrl).href;
   await ensureCacheDir();
 
   const opts: Required<FetchOptions> = {
     timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
     userAgent: options.userAgent ?? DEFAULT_UA,
-    cookieFile: options.cookieFile ?? '',
     method: options.method ?? 'auto',
     maxBytes: options.maxBytes ?? DEFAULT_MAX_BYTES,
   };

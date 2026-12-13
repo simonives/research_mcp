@@ -34,12 +34,6 @@ const inputSchema = {
     .max(120)
     .default(30)
     .describe('Maximum time to wait for the retrieval, in seconds (1-120).'),
-  cookie_file: z
-    .string()
-    .optional()
-    .describe(
-      'Optional path to a Netscape-format cookie jar, to retrieve session-gated content the user is logged into.',
-    ),
 };
 
 export function registerFetchUrlTool(server: McpServer): void {
@@ -62,7 +56,6 @@ export function registerFetchUrlTool(server: McpServer): void {
           method: args.method,
           timeoutMs: args.timeout_seconds * 1000,
         };
-        if (args.cookie_file) options.cookieFile = args.cookie_file;
 
         const result = await fetchUrl(args.url, options);
 
@@ -93,7 +86,7 @@ export function registerFetchUrlTool(server: McpServer): void {
               type: 'text',
               text:
                 `Error fetching ${args.url}: ${message}\n\n` +
-                'Suggestions: verify the URL is reachable; for JavaScript-heavy or bot-protected pages try method="chrome" (requires Playwright: `npm install playwright`); for login-gated content supply a cookie_file.',
+                'Suggestions: verify the URL is reachable; for JavaScript-heavy or bot-protected pages try method="chrome" (requires Playwright: `npm install playwright`).',
             },
           ],
         };
