@@ -51,7 +51,7 @@ research_mcp
 │   │     appraise-evidence     risk-of-bias + GRADE appraisal of a study
 │   │     appraise-source       credibility/provenance of a non-study source (CRAAP/SIFT)
 │   │     synthesise-evidence   evidence table, heterogeneity, certainty of a body
-│   │     check-reporting       validate against PRISMA/CONSORT/STROBE/COREQ/TRIPOD/AGREE
+│   │     check-reporting       validate against PRISMA(-ScR)/CONSORT/STROBE/COREQ/TRIPOD+AI/AGREE
 │   │     peer-review           a rigorous, constructive reviewer report
 │   │     assess-ethics         Belmont/Helsinki/integrity/open-science/responsible-AI
 │   │     translate-to-practice turn findings into a decision-maker brief (BLUF)
@@ -87,7 +87,7 @@ research_mcp
 └── knowledge resources (11)
       research://research-design       design canon + the four validities
       research://appraisal             risk-of-bias frameworks + GRADE
-      research://reporting-standards   PRISMA/CONSORT/STROBE/COREQ/TRIPOD/AGREE
+      research://reporting-standards   PRISMA(-ScR)/CONSORT/STROBE/COREQ/TRIPOD+AI/AGREE
       research://measurement           scale development, reliability/validity, surveys
       research://analysis              test selection, ASA p-value principles, qual coding
       research://synthesis             review types, synthesis methods, the SR pipeline

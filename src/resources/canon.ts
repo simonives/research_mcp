@@ -44,7 +44,7 @@ const CANON: CanonResource[] = [
   {
     name: 'reporting-standards',
     slug: 'reporting-standards',
-    description: 'Reporting-standards canon: condensed PRISMA, CONSORT, STROBE, COREQ, TRIPOD, and AGREE II checklists with design→standard mapping.',
+    description: 'Reporting-standards canon: condensed PRISMA, PRISMA-ScR, CONSORT 2025, STROBE, COREQ, TRIPOD+AI, and AGREE II checklists with design→standard mapping.',
     module: reportingStandards,
   },
   {
