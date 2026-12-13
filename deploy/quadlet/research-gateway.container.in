@@ -20,11 +20,6 @@ StartLimitIntervalSec=0
 ContainerName=research-gateway
 Image=localhost/research-mcp-gateway:latest
 Exec=node dist/gateway/main.js
-# Names are resolved here, by public resolvers, so a page cannot probe the LAN's or the
-# tailnet's DNS. An allow-listed name that only those resolve must be given as an address.
-DNS=1.1.1.1
-DNS=9.9.9.9
-DNSSearch=.
 # The outer network comes first: it carries the default route and the published port.
 Network=research-outer.network
 Network=research-internal.network:ip=10.89.40.2
@@ -33,6 +28,10 @@ Environment=GATEWAY_PROXY_HOST=10.89.40.2
 Environment=GATEWAY_PROXY_PORT=3128
 Environment=GATEWAY_LISTEN_PORT=8080
 Environment=GATEWAY_TARGET=10.89.40.3:8080
+# Names are resolved by the gateway itself, asking these public servers, so a page cannot
+# probe the LAN's or the tailnet's DNS. An allow-listed name that only those answer must be
+# given as an address.
+Environment=EGRESS_DNS_SERVERS=1.1.1.1,9.9.9.9
 Environment=EGRESS_ALLOW_HOSTS=@EGRESS_ALLOW_HOSTS@
 # The host's own public addresses, filled in by install.sh.
 Environment=EGRESS_DENY_CIDRS=@EGRESS_DENY_CIDRS@

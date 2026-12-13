@@ -115,13 +115,10 @@ for tool in curl wget python3 scrapling chromium; do
     pass "the gateway image has no $tool"
   fi
 done
-resolvers=$(podman exec "$gateway" sh -c "awk '/^nameserver/ {print \$2}' /etc/resolv.conf" 2>/dev/null | tr '\n' ' ')
-expect "gateway resolves names through public resolvers only" "1.1.1.1 9.9.9.9 " "$resolvers"
-if podman exec "$gateway" grep -q '^search' /etc/resolv.conf 2>/dev/null; then
-  fail "gateway resolv.conf has a search domain"
-else
-  pass "gateway resolv.conf has no search domain"
-fi
+# The host's own name answers through its resolver (hosts file, LAN or tailnet DNS) and nowhere public.
+host_name=$(hostname)
+resolved=$(podman exec "$gateway" node -e "require('dns').promises.resolve4(process.argv[1]).then((a) => console.log('resolved ' + a.join(' ')), (e) => console.log(e.code))" "$host_name" 2>&1)
+expect "gateway cannot resolve the host's own name through local DNS" ENOTFOUND "$resolved"
 
 gateway_ports=$(podman inspect -f '{{range $k, $v := .NetworkSettings.Ports}}{{range $v}}{{.HostIP}}:{{.HostPort}} {{end}}{{end}}' "$gateway" 2>/dev/null)
 expect "gateway publishes only $1:$2" "$1:$2" "${gateway_ports% }"

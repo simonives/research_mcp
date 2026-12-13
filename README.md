@@ -179,7 +179,7 @@ On the host, from a clean clone:
 ### Things to know
 
 - **Proxy trust is by network position.** The proxy takes no credentials; whatever can reach it on the internal network may use it. Attach no other container to `research-internal` or `research-outer`.
-- **`EGRESS_ALLOW_HOSTS` opens more than a port.** Set it in the environment when running `install.sh` to let the server reach a service you run, such as a SearXNG instance. An entry `host` is reachable on ports 80 and 443 and `host:port` on that one port, and either skips the private-address and refused-address checks. The gateway resolves names through public resolvers (1.1.1.1 and 9.9.9.9) with no search domain, so a name that only your LAN or tailnet resolves must be given as an address.
+- **`EGRESS_ALLOW_HOSTS` opens more than a port.** Set it in the environment when running `install.sh` to let the server reach a service you run, such as a SearXNG instance. An entry `host` is reachable on ports 80 and 443 and `host:port` on that one port, and either skips the private-address and refused-address checks. The gateway resolves names itself, asking public resolvers (1.1.1.1 and 9.9.9.9; set `EGRESS_DNS_SERVERS` to change them), so a name that only your LAN or tailnet resolves must be given as an address.
 - **Traffic inside the tailnet is plain HTTP**, encrypted by Tailscale. The port is published on the Tailscale address only.
 - **Retrieval uses the host's connection**, so sources reachable only from your own machine or VPN are not reachable from the server.
 

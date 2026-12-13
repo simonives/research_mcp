@@ -1,7 +1,7 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { connect, createServer as createTcpServer, type AddressInfo, type Server, type Socket } from 'node:net';
-import { createLookup, isAllowListed, type DnsResolver } from '../src/gateway/policy.js';
+import { createLookup, isAllowListed, parseDnsServers, type DnsResolver } from '../src/gateway/policy.js';
 import { createForwarder } from '../src/gateway/proxy.js';
 
 async function listen(t: TestContext, server: Server): Promise<number> {
@@ -101,4 +101,13 @@ test('the forwarder refuses a peer that holds more connections than its share', 
   a.destroy();
   await new Promise((done) => setTimeout(done, 50));
   assert.equal(await echoes(await open()), true);
+});
+
+test('DNS servers default to public resolvers and are validated', () => {
+  assert.deepEqual(parseDnsServers(undefined), ['1.1.1.1', '9.9.9.9']);
+  assert.deepEqual(parseDnsServers(''), ['1.1.1.1', '9.9.9.9']);
+  assert.deepEqual(parseDnsServers('8.8.8.8, 2606:4700:4700::1111'), ['8.8.8.8', '2606:4700:4700::1111']);
+  for (const bad of ['dns.example', '1.1.1.1:53', '999.1.1.1', ',']) {
+    assert.throws(() => parseDnsServers(bad), /EGRESS_DNS_SERVERS/, bad);
+  }
 });

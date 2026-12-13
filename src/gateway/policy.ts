@@ -45,7 +45,32 @@ export function createLookup(resolver: DnsResolver, opts: { maxInFlight?: number
   };
 }
 
-export const systemLookup: Lookup = createLookup(new Resolver({ timeout: 3_000, tries: 2 }));
+const DEFAULT_DNS_SERVERS = ['1.1.1.1', '9.9.9.9'];
+
+/**
+ * The resolvers the gateway asks, from EGRESS_DNS_SERVERS (comma-separated addresses).
+ * Unset, they are public ones: a page must not be able to learn which names the host's own
+ * resolver (the LAN's, or the tailnet's) answers. Throws on anything that is not an address.
+ */
+export function parseDnsServers(value: string | undefined): string[] {
+  const entries = (value ?? '').split(',').map((e) => e.trim()).filter(Boolean);
+  if (!entries.length) {
+    if ((value ?? '').trim()) throw new Error('EGRESS_DNS_SERVERS: no address given');
+    return [...DEFAULT_DNS_SERVERS];
+  }
+  for (const entry of entries) {
+    if (!isIP(entry)) throw new Error(`EGRESS_DNS_SERVERS: not an IP address: ${entry}`);
+  }
+  return entries;
+}
+
+function createSystemLookup(): Lookup {
+  const resolver = new Resolver({ timeout: 3_000, tries: 2 });
+  resolver.setServers(parseDnsServers(process.env['EGRESS_DNS_SERVERS']));
+  return createLookup(resolver);
+}
+
+export const systemLookup: Lookup = createSystemLookup();
 
 export const LOOKUP_TIMEOUT_MS = 5_000;
 
